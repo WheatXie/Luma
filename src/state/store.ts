@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getMessages } from "../i18n.ts";
 import type {
   AccentKey,
   CatCoat,
@@ -74,7 +75,8 @@ export function createDefaultSlots(now = Date.now()): Array<TimerSlot | null> {
   const slot0: TimerSlot = {
     id: randomUUID(),
     slotIndex: 0,
-    name: "学习",
+    name: getMessages("zh").starter.study,
+    starterName: "study",
     emblem: "lotus",
     accent: "pink",
     mode: "countdown",
@@ -90,7 +92,8 @@ export function createDefaultSlots(now = Date.now()): Array<TimerSlot | null> {
   const slot1: TimerSlot = {
     id: randomUUID(),
     slotIndex: 1,
-    name: "开发",
+    name: getMessages("zh").starter.development,
+    starterName: "development",
     emblem: "diamond",
     accent: "lavender",
     mode: "flow",
@@ -120,7 +123,7 @@ function nonNegNumber(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-function normalizeSlot(raw: unknown, idx: number, now: number): TimerSlot | null {
+function normalizeSlot(raw: unknown, idx: number, now: number, timerLabel: string): TimerSlot | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
 
@@ -135,7 +138,8 @@ function normalizeSlot(raw: unknown, idx: number, now: number): TimerSlot | null
   const slot: TimerSlot = {
     id: typeof r.id === "string" && r.id.length > 0 ? r.id : randomUUID(),
     slotIndex: idx,
-    name: typeof r.name === "string" && r.name.trim().length > 0 ? r.name : `专注 ${idx + 1}`,
+    starterName: r.starterName === "study" || r.starterName === "development" ? r.starterName : undefined,
+    name: typeof r.name === "string" && r.name.trim().length > 0 ? r.name : `${timerLabel} ${idx + 1}`,
     emblem: VALID_EMBLEMS.has(r.emblem as EmblemId) ? (r.emblem as EmblemId) : "lotus",
     accent: VALID_ACCENTS.has(r.accent as AccentKey) ? (r.accent as AccentKey) : "pink",
     mode: VALID_MODES.has(r.mode as TimerMode) ? (r.mode as TimerMode) : "countdown",
@@ -155,7 +159,7 @@ function normalizeSlot(raw: unknown, idx: number, now: number): TimerSlot | null
   return slot;
 }
 
-function normalizeSession(raw: unknown): SessionRecord | null {
+function normalizeSession(raw: unknown, timerLabel: string): SessionRecord | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== "string" || typeof r.dateStr !== "string") return null;
@@ -169,7 +173,7 @@ function normalizeSession(raw: unknown): SessionRecord | null {
     id: r.id,
     slotIndex,
     timerId: typeof r.timerId === "string" ? r.timerId : "",
-    timerName: typeof r.timerName === "string" ? r.timerName : "专注",
+    timerName: typeof r.timerName === "string" ? r.timerName : timerLabel,
     emblem: VALID_EMBLEMS.has(r.emblem as EmblemId) ? (r.emblem as EmblemId) : "lotus",
     accent: VALID_ACCENTS.has(r.accent as AccentKey) ? (r.accent as AccentKey) : "pink",
     mode: VALID_MODES.has(r.mode as TimerMode) ? (r.mode as TimerMode) : "countdown",
@@ -196,9 +200,11 @@ function normalizePersistedData(raw: unknown): PersistedData {
     ? r.preferences
     : {}) as Record<string, unknown>;
 
+  const language = rawPrefs.language === "en" || rawPrefs.language === "zh" ? rawPrefs.language : defaults.language;
+  const timerLabel = getMessages(language).timer;
   const rawSlots = Array.isArray(r.slots) ? r.slots : null;
   let slots: Array<TimerSlot | null> = rawSlots
-    ? Array.from({ length: SLOT_COUNT }, (_, idx) => normalizeSlot(rawSlots[idx], idx, now))
+    ? Array.from({ length: SLOT_COUNT }, (_, idx) => normalizeSlot(rawSlots[idx], idx, now, timerLabel))
     : createDefaultSlots(now);
 
   if (slots.every((s) => s === null)) {
@@ -219,7 +225,7 @@ function normalizePersistedData(raw: unknown): PersistedData {
   }
 
   const preferences: Preferences = {
-    language: rawPrefs.language === "en" || rawPrefs.language === "zh" ? rawPrefs.language : defaults.language,
+    language,
     scene: VALID_SCENES.has(rawPrefs.scene as SceneId) ? (rawPrefs.scene as SceneId) : defaults.scene,
     catCoat: VALID_COATS.has(rawPrefs.catCoat as CatCoat)
       ? (rawPrefs.catCoat as CatCoat)
@@ -232,7 +238,7 @@ function normalizePersistedData(raw: unknown): PersistedData {
   };
 
   const sessions = Array.isArray(r.sessions)
-    ? r.sessions.map(normalizeSession).filter((s): s is SessionRecord => s !== null)
+    ? r.sessions.map((session) => normalizeSession(session, timerLabel)).filter((s): s is SessionRecord => s !== null)
     : [];
 
   return {

@@ -1,6 +1,7 @@
 /** Core concurrent multi-slot timer engine, live session tracking, analytics & CJK text metrics */
 
 import { randomUUID } from "node:crypto";
+import { getMessages, timerName } from "../i18n.ts";
 import { ChimeService } from "../audio/chime.ts";
 import { EMBLEMS } from "../theme/icons.ts";
 import type {
@@ -16,7 +17,6 @@ import type {
 } from "../types.ts";
 import { AtomicJsonStorage, SLOT_COUNT, type StorageAdapter } from "./store.ts";
 
-const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 const MAX_RECENT_SESSIONS = 20;
 const EMPTY_TICK_RESULT: TickResult = Object.freeze({
   completedSlots: Object.freeze([]) as unknown as number[],
@@ -101,6 +101,19 @@ export function cellWidth(str: string): number {
     width += codePointWidth(cp);
   }
   return width;
+}
+
+/** Clips text to whole characters within the given terminal cell width. */
+export function clipToCells(str: string, maxCells: number): string {
+  if (maxCells <= 0) return "";
+  let width = 0;
+  let end = 0;
+  for (const ch of str) {
+    width += cellWidth(ch);
+    if (width > maxCells) break;
+    end += ch.length;
+  }
+  return str.slice(0, end);
 }
 
 /** Pads `str` on the right to at least `targetCells` terminal display cells. */
@@ -200,7 +213,7 @@ export class ClockEngine {
           id: slot.activeSessionId,
           slotIndex: idx,
           timerId: slot.id,
-          timerName: slot.name,
+          timerName: timerName(slot, getMessages(this.data.preferences.language)),
           emblem: slot.emblem,
           accent: slot.accent,
           mode: slot.mode,
@@ -223,7 +236,7 @@ export class ClockEngine {
       id,
       slotIndex: slot.slotIndex,
       timerId: slot.id,
-      timerName: slot.name,
+      timerName: timerName(slot, getMessages(this.data.preferences.language)),
       emblem: slot.emblem,
       accent: slot.accent,
       mode: slot.mode,
@@ -246,7 +259,7 @@ export class ClockEngine {
       const record: SessionRecord = live
         ? {
             ...live,
-            timerName: slot.name,
+            timerName: timerName(slot, getMessages(this.data.preferences.language)),
             emblem: slot.emblem,
             accent: slot.accent,
             mode: slot.mode,
@@ -258,7 +271,7 @@ export class ClockEngine {
             id: slot.activeSessionId ?? randomUUID(),
             slotIndex: idx,
             timerId: slot.id,
-            timerName: slot.name,
+            timerName: timerName(slot, getMessages(this.data.preferences.language)),
             emblem: slot.emblem,
             accent: slot.accent,
             mode: slot.mode,
@@ -348,7 +361,8 @@ export class ClockEngine {
 
     const now = Date.now();
     const emblemMeta = EMBLEMS[input.emblem] ?? EMBLEMS.lotus;
-    const name = input.name.trim() || emblemMeta.label;
+    const messages = getMessages(this.data.preferences.language);
+    const name = input.name.trim() || messages.emblems[emblemMeta.id];
     const targetSeconds = Math.max(1, Math.round(input.targetMinutes * 60));
     const existing = this.data.slots[idx];
 
@@ -373,7 +387,10 @@ export class ClockEngine {
       return created;
     }
 
-    existing.name = name;
+    if (name !== timerName(existing, messages)) {
+      existing.name = name;
+      delete existing.starterName;
+    }
     existing.emblem = emblemMeta.id;
     existing.accent = emblemMeta.accent;
     existing.mode = input.mode;
@@ -382,7 +399,7 @@ export class ClockEngine {
 
     const live = this.liveSessions.get(idx);
     if (live) {
-      live.timerName = existing.name;
+      live.timerName = timerName(existing, messages);
       live.emblem = existing.emblem;
       live.accent = existing.accent;
       live.mode = existing.mode;
@@ -619,6 +636,7 @@ export class ClockEngine {
   }
 
   getAnalytics(now = new Date()): AnalyticsSummary {
+    const messages = getMessages(this.data.preferences.language);
     const todayStr = formatLocalDate(now);
     this.ensureHistoricalCache(todayStr);
 
@@ -664,7 +682,7 @@ export class ClockEngine {
       weekSeconds += seconds;
       weeklyDays[i] = {
         dateStr,
-        weekday: WEEKDAY_LABELS[cursor.getDay()],
+        weekday: messages.weekdays[cursor.getDay()],
         seconds,
         sessions,
       };
@@ -720,7 +738,7 @@ export class ClockEngine {
       const spec = EMBLEMS[emblem] ?? EMBLEMS.lotus;
       emblems[i] = {
         emblem,
-        label: spec.label,
+        label: messages.emblems[emblem],
         accent: spec.accent,
         seconds,
         ratio: seconds * invTotalEmblem,

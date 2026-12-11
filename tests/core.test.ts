@@ -7,14 +7,15 @@ import path from "node:path";
 import { FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
 import { ChimeService, synthesizeChimeWav, type AudioPlayer } from "../src/audio/chime.ts";
-import { ClockEngine, cellWidth, centerCells, padEndCells } from "../src/state/clockEngine.ts";
+import { ClockEngine, cellWidth, centerCells, clipToCells, padEndCells } from "../src/state/clockEngine.ts";
 import { AtomicJsonStorage } from "../src/state/store.ts";
 import { PixelPet } from "../src/render/pet.ts";
 import { createSceneMap } from "../src/render/scenes/index.ts";
 import { HybridSurface } from "../src/render/surface.ts";
 import { SCENE_ORDER, SCENES } from "../src/theme/palette.ts";
 import { KittyOverlay, blendRgbaSrcOver } from "../src/render/kittyOverlay.ts";
-import { MODE_LABELS, getSlotEditorFields } from "../src/render/overlays.ts";
+import { getSlotEditorFields } from "../src/render/overlays.ts";
+import { getMessages, timerName } from "../src/i18n.ts";
 import type { CatCoat } from "../src/types.ts";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "luma-test-"));
@@ -51,6 +52,7 @@ try {
   assert.equal(engine.getPreferences().language, "zh");
   assert.equal(engine.getSlot(0)?.name, "学习");
   assert.equal(engine.getSlot(1)?.name, "开发");
+  assert.equal(timerName(engine.getSlot(0)!, getMessages("en")), "Study");
   assert.equal(engine.getSlot(2), null);
 
   // Create a 1-minute countdown in slot 2 while viewing slot 0
@@ -86,7 +88,10 @@ try {
   const stats = recoveredEngine.getAnalytics();
   assert.ok(stats.todaySeconds >= 60);
   assert.equal(stats.weeklyDays.length, 7);
+  assert.ok(stats.weeklyDays.every((day) => getMessages("en").weekdays.includes(day.weekday)));
+  assert.equal(recoveredEngine.getSlot(2)?.name, "算法");
   assert.equal(cellWidth("周一"), 4);
+  assert.equal(clipToCells("A周一B", 4), "A周");
   assert.equal(cellWidth(centerCells("周五", 8)), 8);
   assert.equal(cellWidth(padEndCells("樱瓣", 6)), 6);
 
@@ -122,8 +127,8 @@ try {
     assert.notDeepEqual(meta.runningB, meta.idleB);
     assert.ok(meta.icon.length > 0);
   }
-  assert.equal(MODE_LABELS.countdown, "专注模式");
-  assert.equal(MODE_LABELS.flow, "心流模式");
+  assert.equal(getMessages("zh").modes.countdown, "专注模式");
+  assert.equal(getMessages("zh").modes.flow, "心流模式");
   assert.deepEqual(getSlotEditorFields("countdown"), ["name", "mode", "minutes", "icon"]);
   assert.deepEqual(getSlotEditorFields("flow"), ["name", "mode", "icon"]);
 

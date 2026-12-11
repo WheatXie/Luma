@@ -58,6 +58,7 @@ export interface TimerSlot {
   id: string;
   slotIndex: number; // 0..5
   name: string;
+  starterName?: "study" | "development";
   emblem: EmblemId;
   accent: AccentKey;
   mode: TimerMode;
@@ -137,7 +138,6 @@ export interface AnalyticsSummary {
 
 export interface SceneMeta {
   id: SceneId;
-  label: string;
   icon: string;
   accentA: RGB;
   accentB: RGB;

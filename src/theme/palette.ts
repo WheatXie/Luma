@@ -103,7 +103,6 @@ export const ACCENTS: Record<AccentKey, { aRgb: RGB; bRgb: RGB }> = {
 export const SCENES: Record<SceneId, SceneMeta> = {
   planet: {
     id: "planet",
-    label: "星海蓝球",
     icon: "󰇧",
     accentA: hexToRgb("#6ef8f0"),
     accentB: hexToRgb("#a8e8ff"),
@@ -114,7 +113,6 @@ export const SCENES: Record<SceneId, SceneMeta> = {
   },
   sakura_lake: {
     id: "sakura_lake",
-    label: "樱月星湖",
     icon: "󰌪",
     accentA: hexToRgb("#ffa8d0"),
     accentB: hexToRgb("#ffe5c4"),

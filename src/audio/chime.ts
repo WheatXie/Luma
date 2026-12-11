@@ -10,14 +10,6 @@ const SAMPLE_RATE = 44_100;
 const CHANNELS = 1;
 const BITS_PER_SAMPLE = 16;
 
-export const CHIME_LABELS: Record<ChimeId, string> = {
-  crystal: "晶莹铃音",
-  marimba: "暖木马林巴",
-  chime: "空灵风铃",
-  pulse: "极简脉冲",
-  mute: "静音",
-};
-
 export const CHIME_ORDER: readonly ChimeId[] = [
   "crystal",
   "marimba",

@@ -1,16 +1,17 @@
 /** Compact solid-backdrop Catppuccin overlays: Stats (S), Slot Editor (N/Enter), Mode (M), Chime (A), Help (?) */
 
 import type { OptimizedBuffer } from "@opentui/core";
-import { CHIME_LABELS, CHIME_ORDER } from "../audio/chime.ts";
+import { CHIME_ORDER } from "../audio/chime.ts";
+import type { Messages } from "../i18n.ts";
 import {
   cellWidth,
+  clipToCells,
   centerCells,
   formatHumanDuration,
-  padEndCells,
 } from "../state/clockEngine.ts";
 import { EMBLEM_ORDER, EMBLEMS, UI_ICONS } from "../theme/icons.ts";
 import { ACCENTS, MOCHA_RGB, lerpRgb, toRgba } from "../theme/palette.ts";
-import type { AnalyticsSummary, ChimeId, EmblemId, RGB, TimerMode, TimerSlot } from "../types.ts";
+import type { AnalyticsSummary, ChimeId, EmblemId, RGB, TimerMode } from "../types.ts";
 
 export type OverlayKind = "none" | "stats" | "slot_editor" | "mode" | "chime" | "help";
 
@@ -35,29 +36,30 @@ export interface ModeDraft {
 
 export const MINUTE_PRESETS = [15, 25, 30, 45, 60, 90] as const;
 export const MODE_ORDER: readonly TimerMode[] = ["countdown", "flow"];
-export const MODE_LABELS: Record<TimerMode, string> = {
-  countdown: "专注模式",
-  flow: "心流模式",
-};
-
 export function getSlotEditorFields(mode: TimerMode): readonly SlotEditorField[] {
   return mode === "flow" ? ["name", "mode", "icon"] : ["name", "mode", "minutes", "icon"];
 }
 
 const VERTICAL_EIGHTHS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
 
-function drawCentered(
+function drawFooter(
   buf: OptimizedBuffer,
+  box: { x: number; y: number; w: number; h: number },
   text: string,
-  centerX: number,
-  y: number,
-  fg: RGB,
-  bg: RGB,
+  compact = text,
 ): void {
-  if (y < 0 || y >= buf.height) return;
-  const w = cellWidth(text);
-  const x = Math.max(0, Math.round(centerX - w / 2));
-  buf.drawText(text, x, y, toRgba(fg), toRgba(bg));
+  const maxWidth = box.w - 4;
+  const label = clipToCells(cellWidth(text) <= maxWidth ? text : compact, maxWidth);
+  const x = box.x + Math.floor((box.w - cellWidth(label)) / 2);
+  buf.drawText(label, x, box.y + box.h - 2, toRgba(MOCHA_RGB.muted), toRgba(MOCHA_RGB.surface));
+}
+
+export function renderResizeOverlay(buf: OptimizedBuffer, messages: Messages): void {
+  const label = clipToCells(messages.resize, buf.width - 2);
+  const bg = toRgba(MOCHA_RGB.surface);
+  const y = Math.floor(buf.height / 2);
+  buf.fillRect(0, y, buf.width, 1, bg);
+  buf.drawText(label, Math.floor((buf.width - cellWidth(label)) / 2), y, toRgba(MOCHA_RGB.text), bg);
 }
 
 function drawPanel(
@@ -85,7 +87,7 @@ function drawPanel(
     borderColor: toRgba(borderRgb),
     backgroundColor: bgRgba,
     shouldFill: false,
-    title: ` ${title} `,
+    title: ` ${clipToCells(title, pw - 4)} `,
     titleColor: toRgba(MOCHA_RGB.text),
     titleAlignment: "center",
   });
@@ -97,8 +99,10 @@ export function renderStatsOverlay(
   buf: OptimizedBuffer,
   analytics: AnalyticsSummary,
   dailyGoalMinutes: number,
+  messages: Messages,
 ): void {
-  const box = drawPanel(buf, 74, 24, MOCHA_RGB.teal, "数据复盘");
+  const copy = messages.stats;
+  const box = drawPanel(buf, 74, 24, MOCHA_RGB.teal, copy.title);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const innerW = box.w - 4;
@@ -107,17 +111,23 @@ export function renderStatsOverlay(
   const goalPct = Math.min(100, Math.round((analytics.todaySeconds / Math.max(60, dailyGoalMinutes * 60)) * 100));
   const kpiColW = Math.floor(innerW / 3);
   const kpis = [
-    { label: "今日", val: formatHumanDuration(analytics.todaySeconds), sub: `${analytics.todayCompletedCount} 次完成`, col: MOCHA_RGB.sky },
-    { label: "本周", val: formatHumanDuration(analytics.weekSeconds), sub: `日均 ${formatHumanDuration(analytics.weekAvgSeconds)}`, col: MOCHA_RGB.teal },
-    { label: "连续", val: `${analytics.streakDays} 天`, sub: `目标 ${goalPct}%`, col: MOCHA_RGB.sakura },
+    { label: messages.today, val: formatHumanDuration(analytics.todaySeconds), sub: copy.completed(analytics.todayCompletedCount), col: MOCHA_RGB.sky },
+    { label: copy.week, val: formatHumanDuration(analytics.weekSeconds), sub: copy.average(formatHumanDuration(analytics.weekAvgSeconds)), col: MOCHA_RGB.teal },
+    { label: copy.streak, val: copy.days(analytics.streakDays), sub: copy.goal(goalPct), col: MOCHA_RGB.sakura },
   ];
 
+  const kpiWidth = kpiColW - 1;
+  const stackKpis = kpis.some((k) => cellWidth(k.label) + 1 + cellWidth(k.val) > kpiWidth);
   for (let i = 0; i < kpis.length; i++) {
     const k = kpis[i];
     const kx = lx + i * kpiColW;
-    buf.drawText(k.label, kx, box.y + 2, toRgba(MOCHA_RGB.muted), bgRgba);
-    buf.drawText(k.val, kx + 5, box.y + 2, toRgba(k.col), bgRgba);
-    buf.drawText(k.sub, kx + 5, box.y + 3, toRgba(MOCHA_RGB.subtext), bgRgba);
+    const ky = box.y + 2;
+    const label = clipToCells(k.label, kpiWidth);
+    const valueOffset = stackKpis ? 0 : cellWidth(label) + 1;
+    const valueRow = ky + Number(stackKpis);
+    buf.drawText(label, kx, ky, toRgba(MOCHA_RGB.muted), bgRgba);
+    buf.drawText(clipToCells(k.val, kpiWidth - valueOffset), kx + valueOffset, valueRow, toRgba(k.col), bgRgba);
+    buf.drawText(clipToCells(k.sub, kpiWidth), kx, valueRow + 1, toRgba(MOCHA_RGB.subtext), bgRgba);
   }
 
   // 7-day bar chart (exact CJK cell alignment)
@@ -125,15 +135,15 @@ export function renderStatsOverlay(
   const barRows = 5;
   const days = analytics.weeklyDays;
   const maxS = Math.max(60, ...days.map((d) => d.seconds));
-  const colW = Math.max(6, Math.min(9, Math.floor(innerW / Math.max(1, days.length))));
-  const barW = Math.max(2, colW - 3);
+  const colW = Math.max(1, Math.min(9, Math.floor(innerW / Math.max(1, days.length))));
+  const barW = Math.max(1, colW - 3);
   const totalChartW = colW * days.length;
   const chartStartX = box.x + Math.floor((box.w - totalChartW) / 2);
 
   for (let i = 0; i < days.length; i++) {
     const d = days[i];
     const txt = d.seconds >= 60 ? formatHumanDuration(d.seconds) : d.seconds > 0 ? `${Math.round(d.seconds)}s` : "·";
-    const centered = centerCells(txt, colW);
+    const centered = centerCells(clipToCells(txt, colW), colW);
     const col = i === days.length - 1 ? MOCHA_RGB.text : MOCHA_RGB.subtext;
     buf.drawText(centered, chartStartX + i * colW, chartTop, toRgba(col), bgRgba);
   }
@@ -161,57 +171,63 @@ export function renderStatsOverlay(
 
   const labelY = chartTop + 1 + barRows;
   for (let i = 0; i < days.length; i++) {
-    const centered = centerCells(days[i].weekday, colW);
+    const centered = centerCells(clipToCells(days[i].weekday, colW), colW);
     const col = i === days.length - 1 ? MOCHA_RGB.sakura : MOCHA_RGB.muted;
     buf.drawText(centered, chartStartX + i * colW, labelY, toRgba(col), bgRgba);
   }
 
-  // Bottom split: Emblem distribution + Recent sessions
   const splitY = labelY + 2;
   const halfW = Math.floor(innerW / 2) - 1;
-  buf.drawText("分布", lx, splitY, toRgba(MOCHA_RGB.subtext), bgRgba);
-  buf.drawText("最近", lx + halfW + 2, splitY, toRgba(MOCHA_RGB.subtext), bgRgba);
+  const rx = lx + halfW + 2;
+  const lastRow = box.y + box.h - 2;
+  if (splitY < lastRow) {
+    buf.drawText(copy.byIcon, lx, splitY, toRgba(MOCHA_RGB.subtext), bgRgba);
+    buf.drawText(copy.recent, rx, splitY, toRgba(MOCHA_RGB.subtext), bgRgba);
+  }
 
   const embs = analytics.emblems.slice(0, 4);
-  if (embs.length === 0) {
-    buf.drawText("暂无记录", lx, splitY + 1, toRgba(MOCHA_RGB.muted), bgRgba);
-  } else {
-    const meterW = Math.max(6, halfW - 16);
-    for (let i = 0; i < embs.length; i++) {
-      const e = embs[i];
-      const ry = splitY + 1 + i;
-      if (ry >= box.y + box.h - 2) break;
-      const spec = EMBLEMS[e.emblem] ?? EMBLEMS.lotus;
-      const accent = ACCENTS[e.accent] ?? ACCENTS.sky;
-      const filled = Math.max(1, Math.round(e.ratio * meterW));
-      buf.drawText(spec.glyph, lx, ry, toRgba(accent.aRgb), bgRgba);
-      buf.drawText(padEndCells(e.label, 5), lx + 2, ry, toRgba(MOCHA_RGB.text), bgRgba);
-      buf.drawText("━".repeat(filled), lx + 8, ry, toRgba(accent.aRgb), bgRgba);
-      if (meterW > filled) {
-        buf.drawText("─".repeat(meterW - filled), lx + 8 + filled, ry, toRgba(MOCHA_RGB.overlay), bgRgba);
-      }
-      buf.drawText(formatHumanDuration(e.seconds), lx + 9 + meterW, ry, toRgba(MOCHA_RGB.subtext), bgRgba);
+  if (!embs.length && splitY + 1 < lastRow) {
+    buf.drawText(clipToCells(copy.noEntries, halfW), lx, splitY + 1, toRgba(MOCHA_RGB.muted), bgRgba);
+  }
+  for (let i = 0; i < embs.length; i++) {
+    const e = embs[i];
+    const ry = splitY + 1 + i;
+    if (ry >= lastRow) break;
+    const spec = EMBLEMS[e.emblem] ?? EMBLEMS.lotus;
+    const accent = ACCENTS[e.accent] ?? ACCENTS.sky;
+    const duration = clipToCells(formatHumanDuration(e.seconds), Math.floor(halfW / 2));
+    const durationX = lx + halfW - cellWidth(duration);
+    const labelW = Math.min(7, durationX - lx - 3);
+    const meterX = lx + 3 + labelW;
+    const meterW = Math.max(0, durationX - meterX - 1);
+    const filled = Math.min(meterW, Math.max(1, Math.round(e.ratio * meterW)));
+    buf.drawText(spec.glyph, lx, ry, toRgba(accent.aRgb), bgRgba);
+    buf.drawText(clipToCells(e.label, labelW), lx + 2, ry, toRgba(MOCHA_RGB.text), bgRgba);
+    if (filled) buf.drawText("━".repeat(filled), meterX, ry, toRgba(accent.aRgb), bgRgba);
+    if (meterW > filled) {
+      buf.drawText("─".repeat(meterW - filled), meterX + filled, ry, toRgba(MOCHA_RGB.overlay), bgRgba);
     }
+    buf.drawText(duration, durationX, ry, toRgba(MOCHA_RGB.subtext), bgRgba);
   }
 
   const recents = analytics.recentSessions.slice(0, 4);
-  if (recents.length === 0) {
-    buf.drawText("Space 开始第一段", lx + halfW + 2, splitY + 1, toRgba(MOCHA_RGB.muted), bgRgba);
-  } else {
-    for (let i = 0; i < recents.length; i++) {
-      const s = recents[i];
-      const ry = splitY + 1 + i;
-      if (ry >= box.y + box.h - 2) break;
-      const accent = ACCENTS[s.accent] ?? ACCENTS.sky;
-      const rx = lx + halfW + 2;
-      const nameClip = padEndCells(s.timerName.slice(0, 8), 10);
-      buf.drawText(s.completed ? UI_ICONS.check : "•", rx, ry, toRgba(accent.aRgb), bgRgba);
-      buf.drawText(nameClip, rx + 2, ry, toRgba(MOCHA_RGB.text), bgRgba);
-      buf.drawText(formatHumanDuration(s.durationSeconds), rx + 13, ry, toRgba(MOCHA_RGB.mint), bgRgba);
-    }
+  if (!recents.length && splitY + 1 < lastRow) {
+    buf.drawText(clipToCells(copy.firstSession, halfW), rx, splitY + 1, toRgba(MOCHA_RGB.muted), bgRgba);
+  }
+  for (let i = 0; i < recents.length; i++) {
+    const s = recents[i];
+    const ry = splitY + 1 + i;
+    if (ry >= lastRow) break;
+    const accent = ACCENTS[s.accent] ?? ACCENTS.sky;
+    const duration = clipToCells(formatHumanDuration(s.durationSeconds), Math.floor(halfW / 2));
+    const durationX = rx + halfW - cellWidth(duration);
+    const name = clipToCells(s.timerName, durationX - rx - 3);
+    buf.drawText(s.completed ? UI_ICONS.check : "•", rx, ry, toRgba(accent.aRgb), bgRgba);
+    buf.drawText(name, rx + 2, ry, toRgba(MOCHA_RGB.text), bgRgba);
+    buf.drawText(duration, durationX, ry, toRgba(MOCHA_RGB.mint), bgRgba);
   }
 
-  drawCentered(buf, "S / Esc 关闭", box.x + box.w / 2, box.y + box.h - 2, MOCHA_RGB.muted, bg);
+  drawFooter(buf, box, copy.close);
 }
 
 function clipEndToCells(str: string, maxCells: number): string {
@@ -231,9 +247,11 @@ function clipEndToCells(str: string, maxCells: number): string {
 export function renderSlotEditorOverlay(
   buf: OptimizedBuffer,
   draft: SlotEditorDraft,
+  messages: Messages,
 ): void {
+  const copy = messages.forms;
   const isFlow = draft.mode === "flow";
-  const box = drawPanel(buf, 62, isFlow ? 14 : 16, MOCHA_RGB.sakura, `框位 ${draft.slotIndex + 1}`);
+  const box = drawPanel(buf, 62, isFlow ? 14 : 16, MOCHA_RGB.sakura, copy.slotTitle(draft.slotIndex + 1));
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
@@ -248,11 +266,11 @@ export function renderSlotEditorOverlay(
   if (isName) {
     buf.drawText("▏", barX, box.y + 2, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("名称", lx, box.y + 2, toRgba(isName ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText(copy.name, lx, box.y + 2, toRgba(isName ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const inputW = box.w - 13;
   const nameBg = isName ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
   buf.fillRect(lx + 6, box.y + 2, inputW, 1, toRgba(nameBg));
-  const shown = isName ? `${draft.name}▏` : draft.name || "未命名";
+  const shown = isName ? `${draft.name}▏` : draft.name || messages.unnamed;
   const nameCol = isName ? MOCHA_RGB.text : draft.name ? MOCHA_RGB.subtext : MOCHA_RGB.muted;
   buf.drawText(clipEndToCells(shown, Math.max(4, inputW - 2)), lx + 7, box.y + 2, toRgba(nameCol), toRgba(nameBg));
 
@@ -260,11 +278,11 @@ export function renderSlotEditorOverlay(
   if (isMode) {
     buf.drawText("▏", barX, box.y + 4, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("模式", lx, box.y + 4, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText(copy.mode, lx, box.y + 4, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   let mx = lx + 6;
   for (const m of MODE_ORDER) {
     const active = m === draft.mode;
-    const lbl = active ? `[${MODE_LABELS[m]}]` : ` ${MODE_LABELS[m]} `;
+    const lbl = active ? `[${messages.modes[m]}]` : ` ${messages.modes[m]} `;
     const pillBg = active && isMode ? MOCHA_RGB.surfaceHi : bg;
     const pillFg = active
       ? isMode
@@ -276,16 +294,16 @@ export function renderSlotEditorOverlay(
     buf.drawText(lbl, mx, box.y + 4, toRgba(pillFg), toRgba(pillBg));
     mx += cellWidth(lbl) + 2;
   }
-  if (isFlow && mx + 12 < box.x + box.w - 2) {
-    buf.drawText("正向自由计时", mx + 1, box.y + 4, toRgba(MOCHA_RGB.muted), bgRgba);
+  if (isFlow && mx + 1 + cellWidth(copy.flowHint) <= box.x + box.w - 2) {
+    buf.drawText(copy.flowHint, mx + 1, box.y + 4, toRgba(MOCHA_RGB.muted), bgRgba);
   }
 
-  // Row 3: Minutes (only shown for 专注模式; hidden for 心流模式)
+  // Flow mode has no fixed duration.
   if (!isFlow) {
     if (isMins) {
       buf.drawText("▏", barX, box.y + 6, toRgba(MOCHA_RGB.sakura), bgRgba);
     }
-    buf.drawText("时长", lx, box.y + 6, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+    buf.drawText(copy.length, lx, box.y + 6, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
     const minsVal = Math.max(1, parseInt(draft.minutesText || "25", 10) || 25);
     const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
     buf.fillRect(lx + 6, box.y + 6, 8, 1, toRgba(minBg));
@@ -308,22 +326,23 @@ export function renderSlotEditorOverlay(
   if (isIcon) {
     buf.drawText("▏", barX, iconTopY, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("图标", lx, iconTopY, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText(copy.icon, lx, iconTopY, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const gridX = lx + 6;
   const gridY = iconTopY;
+  const gridCellW = Math.floor((box.x + box.w - 2 - gridX) / 4);
   for (let i = 0; i < EMBLEM_ORDER.length; i++) {
     const id: EmblemId = EMBLEM_ORDER[i];
     const spec = EMBLEMS[id];
     const accent = ACCENTS[spec.accent] ?? ACCENTS.pink;
     const colIdx = i % 4;
     const rowIdx = Math.floor(i / 4);
-    const ex = gridX + colIdx * 12;
+    const ex = gridX + colIdx * gridCellW;
     const ey = gridY + rowIdx;
     const selected = i === draft.emblemIdx;
     const cellBg = selected ? (isIcon ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base) : bg;
     const cellBgRgba = toRgba(cellBg);
     if (selected) {
-      buf.fillRect(ex - 1, ey, 11, 1, cellBgRgba);
+      buf.fillRect(ex - 1, ey, gridCellW, 1, cellBgRgba);
       buf.drawText("▏", ex - 1, ey, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.border), cellBgRgba);
     }
     const glyphCol = selected || isIcon ? accent.aRgb : lerpRgb(accent.aRgb, MOCHA_RGB.muted, 0.45);
@@ -335,22 +354,26 @@ export function renderSlotEditorOverlay(
         ? MOCHA_RGB.subtext
         : MOCHA_RGB.muted;
     buf.drawText(spec.glyph, ex + 1, ey, toRgba(glyphCol), cellBgRgba);
-    buf.drawText(spec.label, ex + 3, ey, toRgba(labelCol), cellBgRgba);
+    const label = messages.emblems[id];
+    if (cellWidth(label) <= gridCellW - 3) {
+      buf.drawText(label, ex + 3, ey, toRgba(labelCol), cellBgRgba);
+    }
   }
 
-  drawCentered(
-    buf,
-    "↑↓ / Tab 切换行 · ←→ 选择 · Enter 保存 · Esc 取消",
-    box.x + box.w / 2,
-    box.y + box.h - 2,
-    MOCHA_RGB.muted,
-    bg,
-  );
+  const current = messages.emblems[EMBLEM_ORDER[draft.emblemIdx]];
+  if (current && cellWidth(current) > gridCellW - 3) {
+    buf.drawText(current, gridX, gridY + 3, toRgba(MOCHA_RGB.subtext), bgRgba);
+  }
+  drawFooter(buf, box, copy.saveKeys, copy.compactKeys);
 }
 
-export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: ModeDraft): void {
+export function renderModeOverlay(buf: OptimizedBuffer, timer: string, draft: ModeDraft, messages: Messages): void {
   const isFlow = draft.mode === "flow";
-  const box = drawPanel(buf, 58, isFlow ? 9 : 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
+  const copy = messages.forms;
+  const maxTitleWidth = Math.min(58, buf.width - 4) - 4;
+  const shortName = clipToCells(timer, maxTitleWidth - cellWidth(copy.modeTitle) - 3);
+  const title = shortName ? `${shortName} · ${copy.modeTitle}` : copy.modeTitle;
+  const box = drawPanel(buf, 58, isFlow ? 9 : 10, MOCHA_RGB.lavender, title);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
@@ -362,11 +385,11 @@ export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: 
   if (isMode) {
     buf.drawText("▏", barX, box.y + 3, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("模式", lx, box.y + 3, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText(copy.mode, lx, box.y + 3, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   let mx = lx + 6;
   for (const m of MODE_ORDER) {
     const active = m === draft.mode;
-    const lbl = active ? `[${MODE_LABELS[m]}]` : ` ${MODE_LABELS[m]} `;
+    const lbl = active ? `[${messages.modes[m]}]` : ` ${messages.modes[m]} `;
     const pillBg = active && isMode ? MOCHA_RGB.surfaceHi : bg;
     const pillFg = active
       ? isMode
@@ -380,22 +403,16 @@ export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: 
   }
 
   if (isFlow) {
-    buf.drawText("正向自由计时，无时长上限", lx + 6, box.y + 5, toRgba(MOCHA_RGB.muted), bgRgba);
-    drawCentered(
-      buf,
-      "←→ 切换模式 · Enter 应用 · Esc 取消",
-      box.x + box.w / 2,
-      box.y + box.h - 2,
-      MOCHA_RGB.muted,
-      bg,
-    );
+    const text = clipToCells(copy.flowDescription, box.w - 13);
+    buf.drawText(text, lx + 6, box.y + 5, toRgba(MOCHA_RGB.muted), bgRgba);
+    drawFooter(buf, box, copy.flowKeys, "←→ · Enter · Esc");
     return;
   }
 
   if (isMins) {
     buf.drawText("▏", barX, box.y + 5, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("时长", lx, box.y + 5, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText(copy.length, lx, box.y + 5, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const curVal = parseInt(draft.minutesText || "25", 10) || 25;
   const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
   buf.fillRect(lx + 6, box.y + 5, 8, 1, toRgba(minBg));
@@ -412,18 +429,12 @@ export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: 
     }
   }
 
-  drawCentered(
-    buf,
-    "↑↓ / Tab 切换行 · ←→ 选择 · Enter 应用 · Esc 取消",
-    box.x + box.w / 2,
-    box.y + box.h - 2,
-    MOCHA_RGB.muted,
-    bg,
-  );
+  drawFooter(buf, box, copy.applyKeys, copy.compactKeys);
 }
 
-export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId): void {
-  const box = drawPanel(buf, 42, 11, MOCHA_RGB.amber, "提示音效");
+export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId, messages: Messages): void {
+  const copy = messages.sound;
+  const box = drawPanel(buf, 42, 11, MOCHA_RGB.amber, copy.title);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 4;
@@ -434,48 +445,53 @@ export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId): voi
     const ry = box.y + 3 + i;
     const col = active ? MOCHA_RGB.amber : MOCHA_RGB.subtext;
     buf.drawText(active ? "▎ " : "  ", lx, ry, toRgba(MOCHA_RGB.amber), bgRgba);
+    const selectedX = box.x + box.w - 3 - cellWidth(copy.selected);
+    const label = `${id === "mute" ? UI_ICONS.mute : UI_ICONS.sound} ${messages.chimes[id]}`;
     buf.drawText(
-      `${id === "mute" ? UI_ICONS.mute : UI_ICONS.sound} ${CHIME_LABELS[id]}`,
+      clipToCells(label, selectedX - lx - 3),
       lx + 2,
       ry,
       toRgba(col),
       bgRgba,
     );
     if (active) {
-      buf.drawText("试听中", box.x + box.w - 10, ry, toRgba(MOCHA_RGB.mint), bgRgba);
+      buf.drawText(copy.selected, selectedX, ry, toRgba(MOCHA_RGB.mint), bgRgba);
     }
   }
 
-  drawCentered(buf, "↑↓ 切换试听 · Enter / Esc 确定", box.x + box.w / 2, box.y + box.h - 2, MOCHA_RGB.muted, bg);
+  drawFooter(buf, box, copy.keys, copy.compactKeys);
 }
 
-export function renderHelpOverlay(buf: OptimizedBuffer, drawerOpen: boolean): void {
-  const box = drawPanel(buf, 46, 16, MOCHA_RGB.sky, "快捷键");
+export function renderHelpOverlay(buf: OptimizedBuffer, drawerOpen: boolean, messages: Messages): void {
+  const copy = messages.help;
+  const box = drawPanel(buf, 46, 16, MOCHA_RGB.sky, copy.title);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
 
   const rows: Array<[string, string, RGB]> = [
-    ["Space", "开始 / 暂停", MOCHA_RGB.sky],
-    ["R", "续接上次", MOCHA_RGB.mint],
-    ["Tab", "展开 / 收起抽屉", MOCHA_RGB.teal],
-    ["1 - 6", "切换 1~6 号框位", MOCHA_RGB.lavender],
-    ["N / Enter", "编辑 / 新建框位", MOCHA_RGB.sakura],
-    ["M", "模式与专注时长", MOCHA_RGB.lavender],
-    ["B", "切换像素场景", MOCHA_RGB.sky],
-    ["K", "切换小猫毛色 (含幽灵/樱花)", MOCHA_RGB.peach],
-    ["A", "设置提示音效", MOCHA_RGB.amber],
-    ["S / Q", "复盘 / 保存退出", MOCHA_RGB.rose],
+    ["Space", copy.run, MOCHA_RGB.sky],
+    ["R", copy.resume, MOCHA_RGB.mint],
+    ["Tab", copy.drawer, MOCHA_RGB.teal],
+    ["1 - 6", copy.slots, MOCHA_RGB.lavender],
+    ["N / Enter", copy.edit, MOCHA_RGB.sakura],
+    ["M", copy.mode, MOCHA_RGB.lavender],
+    ["B", copy.scene, MOCHA_RGB.sky],
+    ["K", copy.cat, MOCHA_RGB.peach],
+    ["A", copy.sound, MOCHA_RGB.amber],
+    ["L", copy.language, MOCHA_RGB.teal],
+    ["S / Q", copy.statsQuit, MOCHA_RGB.rose],
   ];
-  if (drawerOpen) rows.push(["C / X / D", "完成 / 重置 / 删除", MOCHA_RGB.amber]);
+  if (drawerOpen) rows.splice(4, 0, ["C / X / D", copy.actions, MOCHA_RGB.amber]);
 
   for (let i = 0; i < rows.length; i++) {
     const [key, desc, col] = rows[i];
     const ry = box.y + 2 + i;
     if (ry >= box.y + box.h - 2) break;
-    buf.drawText(padEndCells(key, 15), lx, ry, toRgba(col), bgRgba);
-    buf.drawText(desc, lx + 16, ry, toRgba(MOCHA_RGB.text), bgRgba);
+    const descX = lx + 10;
+    buf.drawText(key, lx, ry, toRgba(col), bgRgba);
+    buf.drawText(clipToCells(desc, box.x + box.w - 2 - descX), descX, ry, toRgba(MOCHA_RGB.text), bgRgba);
   }
 
-  drawCentered(buf, "? / Esc 关闭", box.x + box.w / 2, box.y + box.h - 2, MOCHA_RGB.muted, bg);
+  drawFooter(buf, box, copy.close);
 }

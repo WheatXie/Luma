@@ -1,7 +1,8 @@
 /** Retina anti-aliased glass pull-tab (Kitty RGBA) & strictly-aligned rounded floating drawer */
 
 import type { OptimizedBuffer, ResourceContext } from "@opentui/core";
-import { cellWidth, formatClockHMS, padEndCells } from "../state/clockEngine.ts";
+import { timerName, type Messages } from "../i18n.ts";
+import { cellWidth, clipToCells, formatClockHMS, padEndCells } from "../state/clockEngine.ts";
 import { EMBLEMS, UI_ICONS } from "../theme/icons.ts";
 import { ACCENTS, MOCHA_RGB, Spring, hexToRgb, lerpRgb, toRgba } from "../theme/palette.ts";
 import type { RGB, TimerSlot } from "../types.ts";
@@ -21,6 +22,7 @@ export interface CellMetrics {
 
 export interface DrawerRenderOptions {
   slots: ReadonlyArray<TimerSlot | null>;
+  messages: Messages;
   activeSlot: number;
   drawerCursor: number;
   isOpen: boolean;
@@ -50,18 +52,6 @@ const DRAWER_CARD_HI: RGB = hexToRgb("#24263b");
 const DRAWER_CARD_ACTIVE: RGB = hexToRgb("#1e2033");
 const DRAWER_BORDER: RGB = hexToRgb("#434766");
 const DRAWER_DIVIDER: RGB = hexToRgb("#2b2e45");
-
-function clipToCells(str: string, maxCells: number): string {
-  let out = "";
-  let w = 0;
-  for (const ch of str) {
-    const cw = cellWidth(ch);
-    if (w + cw > maxCells) break;
-    out += ch;
-    w += cw;
-  }
-  return out;
-}
 
 function getSlotDisplayTime(slot: TimerSlot): string {
   if (slot.mode === "flow") {
@@ -135,6 +125,7 @@ export class SlotDrawer {
   }
 
   render(buf: OptimizedBuffer, surface: HybridSurface, opts: DrawerRenderOptions): number {
+    const { messages } = opts;
     const targetW = opts.isOpen ? MAX_DRAWER_WIDTH : 0;
     if (!this.initialized) {
       this.widthSpring.setTarget(targetW, true);
@@ -192,14 +183,15 @@ export class SlotDrawer {
     // Clean aligned header + thin hairline rule
     const hdrY = drawerTop + 1;
     if (hdrY < drawerTop + panelH - 1) {
-      buf.drawText("计时器", innerL + 2, hdrY, toRgba(MOCHA_RGB.subtext), panelBgRgba);
+      buf.drawText(messages.drawer.title, innerL + 2, hdrY, toRgba(MOCHA_RGB.subtext), panelBgRgba);
       if (innerW >= 18) {
-        buf.drawText("Tab 收起", PANEL_X + panelW - 10, hdrY, toRgba(MOCHA_RGB.muted), panelBgRgba);
+        buf.drawText(messages.drawer.close, PANEL_X + panelW - 2 - cellWidth(messages.drawer.close), hdrY, toRgba(MOCHA_RGB.muted), panelBgRgba);
       }
     }
     const ruleY = drawerTop + 2;
     if (ruleY < drawerTop + panelH - 1) {
-      const actions = "C 完成 X 重置 D 删除";
+      const copy = messages.drawer;
+      const actions = cellWidth(copy.actions) <= innerW ? copy.actions : copy.actionsShort;
       if (opts.isOpen && cellWidth(actions) <= innerW) {
         const x = innerL + Math.floor((innerW - cellWidth(actions)) / 2);
         buf.drawText(actions, x, ruleY, toRgba(MOCHA_RGB.muted), panelBgRgba);
@@ -253,7 +245,7 @@ export class SlotDrawer {
       if (!slot) {
         buf.drawText("·", iconCol, cardY, toRgba(MOCHA_RGB.overlay), cardBgRgba);
         buf.drawText(
-          "空位",
+          messages.empty,
           textCol,
           cardY,
           toRgba(isCursor ? MOCHA_RGB.subtext : MOCHA_RGB.muted),
@@ -268,7 +260,7 @@ export class SlotDrawer {
 
         buf.drawText(spec.glyph, iconCol, cardY, toRgba(accent.aRgb), cardBgRgba);
         const maxTitleW = Math.max(4, statusCol - textCol - 1);
-        const label = clipToCells(slot.name, maxTitleW);
+        const label = clipToCells(timerName(slot, messages), maxTitleW);
         buf.drawText(
           padEndCells(label, maxTitleW),
           textCol,
@@ -296,9 +288,10 @@ export class SlotDrawer {
           const timeTxt = getSlotDisplayTime(slot);
           const timeCol = isRunning ? accent.aRgb : isCompleted ? MOCHA_RGB.mint : MOCHA_RGB.muted;
           buf.drawText(timeTxt, textCol, cardY + 1, toRgba(timeCol), cardBgRgba);
-          const modeWord = slot.mode === "flow" ? "心流" : "专注";
-          if (statusCol - textCol > 10) {
-            buf.drawText(modeWord, statusCol - 3, cardY + 1, toRgba(MOCHA_RGB.muted), cardBgRgba);
+          const modeWord = messages.modeTags[slot.mode];
+          const tagX = PANEL_X + panelW - 2 - cellWidth(modeWord);
+          if (tagX > textCol + cellWidth(timeTxt)) {
+            buf.drawText(modeWord, tagX, cardY + 1, toRgba(MOCHA_RGB.muted), cardBgRgba);
           }
         }
       }
@@ -312,7 +305,7 @@ export class SlotDrawer {
       const footRuleY = drawerTop + panelH - 3;
       const footTextY = drawerTop + panelH - 2;
       buf.drawText("─".repeat(innerW), innerL, footRuleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
-      const footHint = "Enter 编辑";
+      const footHint = messages.drawer.edit;
       const fx = innerL + Math.max(1, Math.floor((innerW - cellWidth(footHint)) / 2));
       buf.drawText(footHint, fx, footTextY, toRgba(MOCHA_RGB.muted), panelBgRgba);
     }
