@@ -1,0 +1,711 @@
+/** Tempo v3 — Thin OpenTUI composition root wiring scenes, pixel cat, 6-slot drawer, audio & 10s store */
+
+import {
+  createCliRenderer,
+  FrameBufferRenderable,
+  type KeyEvent,
+  type OptimizedBuffer,
+} from "@opentui/core";
+import { CHIME_LABELS, CHIME_ORDER, ChimeService } from "./audio/chime.ts";
+import {
+  ClockEngine,
+  cellWidth,
+  formatClockHMS,
+  formatHumanDuration,
+} from "./state/clockEngine.ts";
+import { SlotDrawer } from "./render/drawer.ts";
+import { renderColorFlowBrand, renderEasedProgress, renderSeamlessClock, renderWaveDots } from "./render/clock.ts";
+import {
+  MODE_LABELS,
+  MODE_ORDER,
+  MINUTE_PRESETS,
+  type ModeDraft,
+  type OverlayKind,
+  type SlotEditorDraft,
+  renderChimeOverlay,
+  renderHelpOverlay,
+  renderModeOverlay,
+  renderSlotEditorOverlay,
+  renderStatsOverlay,
+} from "./render/overlays.ts";
+import { PixelPet } from "./render/pet.ts";
+import { createSceneMap } from "./render/scenes/index.ts";
+import { HybridSurface } from "./render/surface.ts";
+import { EMBLEM_ORDER, EMBLEMS, UI_ICONS } from "./theme/icons.ts";
+import { ACCENTS, MOCHA_RGB, SCENE_ORDER, SCENES, lerpRgb, toRgba } from "./theme/palette.ts";
+import type { CatCoat, TimerSlot } from "./types.ts";
+
+const CAT_COATS: readonly CatCoat[] = ["calico", "void", "ginger", "odd_eye", "ghost", "sakura"];
+const CAT_COAT_NAMES: Record<CatCoat, string> = {
+  calico: "三花",
+  void: "黑猫",
+  ginger: "橘猫",
+  odd_eye: "异瞳白",
+  ghost: "幽灵",
+  sakura: "樱花",
+};
+
+function slotDisplaySeconds(slot: TimerSlot | null): number {
+  if (!slot) return 0;
+  if (slot.mode === "flow") return slot.elapsedSeconds;
+  return Math.max(0, slot.targetSeconds - slot.elapsedSeconds);
+}
+
+function slotProgress(slot: TimerSlot | null): number {
+  if (!slot) return 0;
+  const target = Math.max(1, slot.targetSeconds);
+  if (slot.mode === "flow") {
+    return slot.elapsedSeconds > 0 ? (slot.elapsedSeconds % target) / target : 0;
+  }
+  return Math.min(1, Math.max(0, slot.elapsedSeconds / target));
+}
+
+async function main(): Promise<void> {
+  const term = process.env.TERM ?? "";
+  if (process.env.KITTY_WINDOW_ID || term.includes("kitty") || term.includes("256color")) {
+    process.env.COLORTERM ||= "truecolor";
+  }
+
+  const audio = new ChimeService();
+  const engine = new ClockEngine({ audio });
+  const scenes = createSceneMap();
+  const surface = new HybridSurface();
+  const pet = new PixelPet(engine.getPreferences().catCoat);
+  const drawer = new SlotDrawer();
+
+  const renderer = await createCliRenderer({
+    exitOnCtrlC: true,
+    targetFps: 30,
+  });
+
+  const frameNode = new FrameBufferRenderable(renderer, {
+    id: "tempo-stage",
+    width: renderer.width,
+    height: renderer.height,
+  });
+  renderer.root.add(frameNode);
+
+  let elapsedTime = 0;
+  let burstNonce = 0;
+  let saveFlash = 0;
+  let toastText = "";
+  let toastUntil = 0;
+  let idleSeconds = 0;
+  let completedFlashUntil = 0;
+  let justStarted = false;
+  let lastClockStr = "";
+  const digitFlares = new Array<number>(8).fill(0);
+
+  let drawerCursor = engine.getActiveIndex();
+  let overlay: OverlayKind = "none";
+  let slotDraft: SlotEditorDraft = {
+    slotIndex: 0,
+    name: "",
+    emblemIdx: 0,
+    mode: "countdown",
+    minutesText: "25",
+  };
+  let modeDraft: ModeDraft = { mode: "countdown", minutesText: "25" };
+
+  let cachedAnalytics = engine.getAnalytics();
+  let lastAnalyticsAt = 0;
+
+  const toast = (msg: string, sec = 2.4) => {
+    toastText = msg;
+    toastUntil = elapsedTime + sec;
+  };
+
+  const persistCheckpoint = (flash = true) => {
+    engine.persistNow();
+    cachedAnalytics = engine.getAnalytics();
+    lastAnalyticsAt = elapsedTime;
+    if (flash) saveFlash = 1.0;
+  };
+
+  const openSlotEditor = (slotIdx: number) => {
+    const existing = engine.getSlot(slotIdx);
+    if (existing) {
+      const eIdx = Math.max(0, EMBLEM_ORDER.indexOf(existing.emblem));
+      slotDraft = {
+        slotIndex: slotIdx,
+        name: existing.name,
+        emblemIdx: eIdx,
+        mode: existing.mode,
+        minutesText: String(Math.max(1, Math.round(existing.targetSeconds / 60))),
+      };
+    } else {
+      slotDraft = {
+        slotIndex: slotIdx,
+        name: "",
+        emblemIdx: slotIdx % EMBLEM_ORDER.length,
+        mode: "countdown",
+        minutesText: "25",
+      };
+    }
+    overlay = "slot_editor";
+  };
+
+  // Strict 10-second atomic auto-persistence
+  const saveTimer = setInterval(() => {
+    persistCheckpoint(true);
+  }, 10_000);
+
+  const shutdown = () => {
+    clearInterval(saveTimer);
+    engine.persistNow();
+    renderer.destroy();
+    process.exit(0);
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    if (key.ctrl && key.name === "c") {
+      shutdown();
+      return;
+    }
+
+    // ---- Modal Input Routing ----
+    if (overlay === "slot_editor") {
+      if (key.name === "escape") {
+        overlay = "none";
+        return;
+      }
+      if (key.name === "return" || key.name === "enter") {
+        const emblem = EMBLEM_ORDER[slotDraft.emblemIdx] ?? "lotus";
+        const mins = Math.max(1, Math.min(360, parseInt(slotDraft.minutesText || "25", 10) || 25));
+        const created = engine.setSlot(slotDraft.slotIndex, {
+          name: slotDraft.name,
+          emblem,
+          mode: slotDraft.mode,
+          targetMinutes: mins,
+        });
+        engine.selectSlot(slotDraft.slotIndex);
+        drawerCursor = slotDraft.slotIndex;
+        persistCheckpoint(true);
+        overlay = "none";
+        toast(`${EMBLEMS[created.emblem].glyph} ${created.name}`);
+        return;
+      }
+      if (key.name === "tab") {
+        const idx = MODE_ORDER.indexOf(slotDraft.mode);
+        slotDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+        return;
+      }
+      if (key.name === "up") {
+        slotDraft.emblemIdx = (slotDraft.emblemIdx - 1 + EMBLEM_ORDER.length) % EMBLEM_ORDER.length;
+        return;
+      }
+      if (key.name === "down") {
+        slotDraft.emblemIdx = (slotDraft.emblemIdx + 1) % EMBLEM_ORDER.length;
+        return;
+      }
+      if (key.name === "left" || key.name === "right") {
+        const cur = parseInt(slotDraft.minutesText || "25", 10) || 25;
+        let idx = MINUTE_PRESETS.indexOf(cur as (typeof MINUTE_PRESETS)[number]);
+        if (idx < 0) idx = 1;
+        idx = (idx + (key.name === "right" ? 1 : -1) + MINUTE_PRESETS.length) % MINUTE_PRESETS.length;
+        slotDraft.minutesText = String(MINUTE_PRESETS[idx]);
+        return;
+      }
+      if (key.name === "backspace") {
+        const chars = [...slotDraft.name];
+        chars.pop();
+        slotDraft.name = chars.join("");
+        return;
+      }
+      if (key.sequence && /^[0-9]$/.test(key.sequence) && slotDraft.name.length === 0) {
+        // If typing digits directly before naming, allow editing minutes cleanly, or append if name started
+        const next = (slotDraft.minutesText === "25" ? "" : slotDraft.minutesText) + key.sequence;
+        slotDraft.minutesText = next.slice(0, 3);
+        return;
+      }
+      if (key.sequence && !key.ctrl && !key.meta && key.sequence.length === 1 && key.sequence >= " ") {
+        if ([...slotDraft.name].length < 16) slotDraft.name += key.sequence;
+        return;
+      }
+      return;
+    }
+
+    if (overlay === "mode") {
+      if (key.name === "escape") {
+        overlay = "none";
+        return;
+      }
+      if (key.name === "return" || key.name === "enter") {
+        const mins = Math.max(1, Math.min(360, parseInt(modeDraft.minutesText || "25", 10) || 25));
+        engine.updateActiveMode(modeDraft.mode, mins);
+        persistCheckpoint(true);
+        overlay = "none";
+        toast(`${MODE_LABELS[modeDraft.mode]} · ${mins}m`);
+        return;
+      }
+      if (key.name === "tab" || key.name === "up" || key.name === "down") {
+        const idx = MODE_ORDER.indexOf(modeDraft.mode);
+        modeDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+        return;
+      }
+      if (key.name === "left" || key.name === "right") {
+        const cur = parseInt(modeDraft.minutesText || "25", 10) || 25;
+        let idx = MINUTE_PRESETS.indexOf(cur as (typeof MINUTE_PRESETS)[number]);
+        if (idx < 0) idx = 1;
+        idx = (idx + (key.name === "right" ? 1 : -1) + MINUTE_PRESETS.length) % MINUTE_PRESETS.length;
+        modeDraft.minutesText = String(MINUTE_PRESETS[idx]);
+        return;
+      }
+      if (key.name === "backspace") {
+        modeDraft.minutesText = modeDraft.minutesText.slice(0, -1);
+        return;
+      }
+      if (key.sequence && /^[0-9]$/.test(key.sequence)) {
+        const next = modeDraft.minutesText.length >= 3 ? key.sequence : modeDraft.minutesText + key.sequence;
+        modeDraft.minutesText = next;
+        return;
+      }
+      return;
+    }
+
+    if (overlay === "chime") {
+      if (key.name === "escape" || key.name === "return" || key.name === "enter" || key.name === "a") {
+        persistCheckpoint(false);
+        overlay = "none";
+        return;
+      }
+      if (key.name === "up" || key.name === "down" || key.name === "left" || key.name === "right") {
+        const cur = engine.getPreferences().chime;
+        const idx = CHIME_ORDER.indexOf(cur);
+        const step = key.name === "up" || key.name === "left" ? -1 : 1;
+        const next = CHIME_ORDER[(idx + step + CHIME_ORDER.length) % CHIME_ORDER.length];
+        engine.updatePreferences({ chime: next });
+        audio.play(next);
+        return;
+      }
+      return;
+    }
+
+    if (overlay === "stats" || overlay === "help") {
+      if (
+        key.name === "escape" ||
+        (overlay === "stats" && key.name === "s") ||
+        (overlay === "help" && (key.sequence === "?" || key.name === "/"))
+      ) {
+        overlay = "none";
+        return;
+      }
+      if (key.name === "q") shutdown();
+      return;
+    }
+
+    // ---- Main Stage Global Shortcuts ----
+    if (key.name === "q") {
+      shutdown();
+      return;
+    }
+
+    if (key.name === "tab") {
+      const nextOpen = !engine.getPreferences().drawerOpen;
+      engine.updatePreferences({ drawerOpen: nextOpen });
+      if (nextOpen) {
+        drawerCursor = engine.getActiveIndex();
+      }
+      persistCheckpoint(false);
+      return;
+    }
+
+    if (key.sequence && /^[1-6]$/.test(key.sequence)) {
+      const idx = parseInt(key.sequence, 10) - 1;
+      drawerCursor = idx;
+      const slot = engine.getSlot(idx);
+      if (slot) {
+        engine.selectSlot(idx);
+        toast(`${EMBLEMS[slot.emblem].glyph} ${slot.name}`);
+      } else {
+        openSlotEditor(idx);
+      }
+      return;
+    }
+
+    if (key.name === "up" || key.name === "down") {
+      if (engine.getPreferences().drawerOpen) {
+        drawerCursor = (drawerCursor + (key.name === "down" ? 1 : -1) + 6) % 6;
+        if (engine.getSlot(drawerCursor)) {
+          engine.selectSlot(drawerCursor);
+        }
+      } else {
+        // Even collapsed, Up/Down cycles occupied slots cleanly
+        const occupied = [0, 1, 2, 3, 4, 5].filter((i) => engine.getSlot(i) !== null);
+        if (occupied.length > 0) {
+          const pos = occupied.indexOf(engine.getActiveIndex());
+          const next = occupied[(pos + (key.name === "down" ? 1 : -1) + occupied.length) % occupied.length];
+          drawerCursor = next;
+          engine.selectSlot(next);
+        }
+      }
+      return;
+    }
+
+    if (key.name === "return" || key.name === "enter") {
+      openSlotEditor(drawerCursor);
+      return;
+    }
+
+    if (key.name === "space") {
+      engine.updatePreferences({ seenHint: true });
+      const active = engine.getActiveSlot();
+      const before = active?.status;
+      const toggled = engine.toggleSlotRun();
+      if (toggled && toggled.status === "running" && before !== "running") {
+        justStarted = true;
+        idleSeconds = 0;
+      }
+      persistCheckpoint(false);
+      return;
+    }
+
+    if (key.name === "r") {
+      const resumedIdx = engine.quickResume();
+      if (resumedIdx !== null) {
+        drawerCursor = resumedIdx;
+        engine.updatePreferences({ seenHint: true });
+        justStarted = true;
+        idleSeconds = 0;
+        persistCheckpoint(false);
+        const s = engine.getSlot(resumedIdx);
+        if (s) toast(`${UI_ICONS.resume} ${s.name}`);
+      } else {
+        const t = engine.toggleSlotRun();
+        if (t?.status === "running") justStarted = true;
+        persistCheckpoint(false);
+      }
+      return;
+    }
+
+    if (key.name === "n") {
+      const targetIdx = engine.getSlot(drawerCursor) === null ? drawerCursor : engine.getActiveIndex();
+      openSlotEditor(targetIdx);
+      return;
+    }
+
+    if (key.name === "m") {
+      const active = engine.getActiveSlot();
+      if (!active) return;
+      modeDraft = {
+        mode: active.mode,
+        minutesText: String(Math.max(1, Math.round(active.targetSeconds / 60))),
+      };
+      overlay = "mode";
+      return;
+    }
+
+    if (key.name === "b") {
+      engine.updatePreferences({ seenHint: true });
+      const cur = engine.getPreferences().scene;
+      const idx = SCENE_ORDER.indexOf(cur);
+      const next = SCENE_ORDER[(idx + 1) % SCENE_ORDER.length];
+      engine.updatePreferences({ scene: next });
+      persistCheckpoint(false);
+      toast(`${SCENES[next].icon} ${SCENES[next].label}`);
+      return;
+    }
+
+    if (key.name === "k") {
+      const cur = engine.getPreferences().catCoat;
+      const idx = CAT_COATS.indexOf(cur);
+      const next = CAT_COATS[(idx + 1) % CAT_COATS.length];
+      engine.updatePreferences({ catCoat: next });
+      pet.setCoat(next);
+      persistCheckpoint(false);
+      toast(`${UI_ICONS.cat} ${CAT_COAT_NAMES[next]}`);
+      return;
+    }
+
+    if (key.name === "a") {
+      overlay = "chime";
+      return;
+    }
+
+    if (key.name === "c") {
+      const active = engine.getActiveSlot();
+      if (!active) return;
+      const rec = formatHumanDuration(active.elapsedSeconds);
+      engine.completeSlot();
+      burstNonce += 1;
+      completedFlashUntil = elapsedTime + 3.5;
+      persistCheckpoint(true);
+      toast(`${UI_ICONS.check} +${rec}`);
+      return;
+    }
+
+    if (key.name === "x") {
+      engine.resetSlot();
+      persistCheckpoint(false);
+      toast("⟲ 已重置");
+      return;
+    }
+
+    if (key.name === "d") {
+      if (engine.clearSlot(drawerCursor)) {
+        drawerCursor = engine.getActiveIndex();
+        persistCheckpoint(true);
+        toast("已清空框位");
+      } else {
+        toast("至少保留 1 个框位");
+      }
+      return;
+    }
+
+    if (key.name === "s") {
+      engine.persistNow();
+      cachedAnalytics = engine.getAnalytics();
+      lastAnalyticsAt = elapsedTime;
+      overlay = "stats";
+      return;
+    }
+
+    if (key.sequence === "?" || key.name === "/") {
+      overlay = "help";
+    }
+  });
+
+  renderer.setFrameCallback(async (deltaMs: number) => {
+    const dt = Math.min(0.1, Math.max(0.001, deltaMs / 1000));
+    elapsedTime += dt;
+    if (saveFlash > 0) saveFlash = Math.max(0, saveFlash - dt * 1.4);
+
+    const cols = renderer.width;
+    const rows = renderer.height;
+    if (frameNode.width !== cols || frameNode.height !== rows) {
+      frameNode.width = cols;
+      frameNode.height = rows;
+      frameNode.frameBuffer.resize(cols, rows);
+    }
+
+    // 1. Tick 6-slot concurrent engine
+    const { completedSlots } = engine.tick(dt);
+    if (completedSlots.length > 0) {
+      burstNonce += 1;
+      completedFlashUntil = elapsedTime + 3.6;
+      persistCheckpoint(true);
+      const doneSlot = engine.getSlot(completedSlots[0]);
+      if (doneSlot) toast(`${UI_ICONS.spark} ${doneSlot.name} 完成!`);
+    }
+
+    if (elapsedTime - lastAnalyticsAt > 2.0) {
+      cachedAnalytics = engine.getAnalytics();
+      lastAnalyticsAt = elapsedTime;
+    }
+
+    const prefs = engine.getPreferences();
+    const active = engine.getActiveSlot();
+    const isRunning = active?.status === "running";
+    const isPaused = active?.status === "paused";
+    const anyRunning = engine.getSlots().some((s) => s?.status === "running");
+    if (!anyRunning) idleSeconds += dt;
+    else idleSeconds = 0;
+
+    // 2. Render active high-res scene + pet onto full-screen HybridSurface (1:1 coords with fb!)
+    surface.resize(cols, rows);
+
+    const sceneMeta = SCENES[prefs.scene];
+    const sceneRenderer = scenes[prefs.scene];
+    const sceneCtx = {
+      cols,
+      rows,
+      dt,
+      time: elapsedTime,
+      isRunning: Boolean(isRunning),
+      isPaused: Boolean(isPaused),
+      progress: slotProgress(active),
+      burstNonce,
+    };
+    sceneRenderer.update(sceneCtx);
+    sceneRenderer.render(surface, sceneCtx);
+
+    pet.update(dt, {
+      isRunning: Boolean(isRunning),
+      isPaused: Boolean(isPaused),
+      idleSeconds,
+      justCompleted: elapsedTime < completedFlashUntil,
+      justStarted,
+      cols,
+    });
+    justStarted = false;
+    pet.render(surface, Math.max(4, rows - 1));
+
+    // 3. Soften underlying scene organically behind the floating clock (ZERO rectangular cutout!)
+    const fb: OptimizedBuffer = frameNode.frameBuffer;
+    const drawerOffset = prefs.drawerOpen ? 14 : 0;
+    const centerX = Math.max(20, Math.floor((cols + drawerOffset) / 2));
+    const clockCenterRow = Math.max(5, Math.floor(rows * 0.31));
+
+    const timeStr = formatClockHMS(slotDisplaySeconds(active));
+    if (lastClockStr && lastClockStr !== timeStr) {
+      for (let i = 0; i < timeStr.length; i++) {
+        if (timeStr[i] !== lastClockStr[i] && timeStr[i] !== ":") digitFlares[i] = 1.0;
+      }
+    }
+    lastClockStr = timeStr;
+    for (let i = 0; i < digitFlares.length; i++) {
+      if (digitFlares[i] > 0) digitFlares[i] = Math.max(0, digitFlares[i] - dt * 2.4);
+    }
+
+    const activeAccent = active ? (ACCENTS[active.accent] ?? ACCENTS.pink) : null;
+    const accentA = isRunning && activeAccent ? activeAccent.aRgb : sceneMeta.accentA;
+    const accentB = isRunning && activeAccent ? activeAccent.bRgb : sceneMeta.accentB;
+
+    // Soften clock halo -> flush 1:1 surface -> draw clock & motifs sampling exact cell bg!
+    surface.softDimRadial(centerX, clockCenterRow, Math.max(16, timeStr.length * 4 + 8), 6, 0.36);
+
+    surface.flush(fb, 0);
+    fb.fillRect(0, 0, cols, 1, toRgba(MOCHA_RGB.crust));
+    fb.fillRect(0, rows - 1, cols, 1, toRgba(MOCHA_RGB.crust));
+
+    // 4. Top minimal 1-line chrome
+    renderColorFlowBrand(fb, 2, 0, elapsedTime, MOCHA_RGB.crust);
+    const activeEmblem = active ? EMBLEMS[active.emblem] : EMBLEMS.lotus;
+    const slotLabel = active
+      ? `${activeEmblem.glyph} ${active.name} · ${active.mode === "flow" ? UI_ICONS.flow : UI_ICONS.countdown}`
+      : "空框位";
+    const midPill = `${sceneMeta.icon} ${sceneMeta.label}   ${slotLabel}`;
+    const midX = Math.max(15, Math.floor((cols - cellWidth(midPill)) / 2));
+    fb.drawText(`${sceneMeta.icon} ${sceneMeta.label}`, midX, 0, toRgba(sceneMeta.accentA), toRgba(MOCHA_RGB.crust));
+    const slotX = midX + cellWidth(`${sceneMeta.icon} ${sceneMeta.label}`) + 3;
+    if (slotX + cellWidth(slotLabel) < cols - 12) {
+      fb.drawText(
+        slotLabel,
+        slotX,
+        0,
+        toRgba(isRunning ? MOCHA_RGB.text : MOCHA_RGB.subtext),
+        toRgba(MOCHA_RGB.crust),
+      );
+    }
+
+    const todayStr = formatHumanDuration(cachedAnalytics.todaySeconds);
+    const saveCol = saveFlash > 0.05 ? lerpRgb(MOCHA_RGB.mint, MOCHA_RGB.text, saveFlash * 0.6) : MOCHA_RGB.mint;
+    const saveGlyph = saveFlash > 0.15 ? UI_ICONS.spark : UI_ICONS.dot;
+    const rightTxt = `${saveGlyph} ${todayStr}`;
+    const rx = Math.max(0, cols - cellWidth(rightTxt) - 2);
+    fb.drawText(saveGlyph, rx, 0, toRgba(saveCol), toRgba(MOCHA_RGB.crust));
+    fb.drawText(` ${todayStr}`, rx + 1, 0, toRgba(MOCHA_RGB.subtext), toRgba(MOCHA_RGB.crust));
+
+    // 5. Floating Seamless Shadowed Clock + Micro-Motifs
+    renderSeamlessClock(fb, surface, {
+      timeStr,
+      centerX,
+      centerY: clockCenterRow,
+      maxWidth: Math.max(20, cols - drawerOffset - 6),
+      accentA,
+      accentB,
+      digitFlares,
+      colonPhase: elapsedTime * Math.PI,
+      isRunning: Boolean(isRunning),
+      isPaused: Boolean(isPaused),
+    });
+
+    const clockH = Math.max(20, cols - drawerOffset - 6) < timeStr.length * 8 + 4 || rows < 18 ? 3 : 5;
+    const waveY = clockCenterRow + Math.ceil(clockH / 2) + 1;
+    renderWaveDots(fb, surface, centerX, waveY, elapsedTime, Boolean(isRunning), accentA, accentB);
+
+    const barW = Math.max(16, Math.min(34, Math.floor((cols - drawerOffset) * 0.34)));
+    renderEasedProgress(
+      fb,
+      surface,
+      centerX,
+      waveY + 1,
+      barW,
+      slotProgress(active),
+      Boolean(isRunning),
+      accentA,
+      accentB,
+      elapsedTime * 0.55,
+    );
+
+    // Minimal 1-line status cue
+    const statusY = waveY + 3;
+    if (statusY < rows - 1) {
+      let msg = "";
+      let msgCol = MOCHA_RGB.subtext;
+      if (elapsedTime < toastUntil && toastText) {
+        msg = toastText;
+        msgCol = MOCHA_RGB.mint;
+      } else if (active?.wasInterrupted && !isRunning) {
+        msg = `${UI_ICONS.resume} 按 R 续接`;
+        msgCol = MOCHA_RGB.amber;
+      } else if (!prefs.seenHint && !isRunning && rows >= 22) {
+        msg = "Space 启停 · Tab 抽屉 · B 换景 · S 复盘";
+      }
+      if (msg) {
+        const mx = Math.max(0, Math.floor(centerX - cellWidth(msg) / 2));
+        for (let ci = 0; ci < msg.length; ci++) {
+          const ch = msg[ci];
+          const cw = cellWidth(ch);
+          const colX = mx + cellWidth(msg.slice(0, ci));
+          const bgAt = surface.getCellBackground(colX, statusY);
+          if (cw > 0) fb.drawText(ch, colX, statusY, toRgba(msgCol), toRgba(bgAt));
+        }
+      }
+    }
+
+    // 6. Collapsible 6-Slot Left Drawer
+    drawer.render(fb, {
+      slots: engine.getSlots(),
+      activeSlot: engine.getActiveIndex(),
+      drawerCursor,
+      isOpen: prefs.drawerOpen,
+      unseenCompleted: engine.unseenCompletedSlots,
+      time: elapsedTime,
+      dt,
+      topY: 1,
+      bottomY: rows - 1,
+    });
+
+    // 7. Rich Icon Bottom Keycap Dock
+    const dockItems: Array<[string, string]> = [
+      [`${isRunning ? UI_ICONS.pause : UI_ICONS.play} Space`, isRunning ? "暂停" : "开始"],
+      [`${UI_ICONS.resume} R`, "续接"],
+      [`${prefs.drawerOpen ? UI_ICONS.drawerOpen : UI_ICONS.drawerClosed} Tab`, "抽屉"],
+      ["1-6", "框位"],
+      [`${UI_ICONS.mode} M`, "模式"],
+      [`${UI_ICONS.scene} B`, "场景"],
+      [`${UI_ICONS.cat} K`, "猫色"],
+      [`${UI_ICONS.sound} A`, CHIME_LABELS[prefs.chime]],
+      [`${UI_ICONS.stats} S`, "复盘"],
+      [`${UI_ICONS.help} ?`, "帮助"],
+      [`${UI_ICONS.quit} Q`, "退出"],
+    ];
+    let totalDockW = 0;
+    for (const [k, v] of dockItems) totalDockW += cellWidth(k) + cellWidth(v) + 3;
+    let dx = Math.max(1, Math.floor((cols - totalDockW) / 2));
+    const dockY = rows - 1;
+    const dockBg = toRgba(MOCHA_RGB.crust);
+    for (const [k, v] of dockItems) {
+      const itemW = cellWidth(k) + cellWidth(v) + 1;
+      if (dx + itemW >= cols) break;
+      fb.drawText(k, dx, dockY, toRgba(MOCHA_RGB.sky), dockBg);
+      dx += cellWidth(k) + 1;
+      fb.drawText(v, dx, dockY, toRgba(MOCHA_RGB.muted), dockBg);
+      dx += cellWidth(v) + 2;
+    }
+
+    // 8. Active Overlay
+    if (overlay === "stats") {
+      renderStatsOverlay(fb, cachedAnalytics, prefs.dailyGoalMinutes);
+    } else if (overlay === "slot_editor") {
+      renderSlotEditorOverlay(fb, slotDraft, elapsedTime);
+    } else if (overlay === "mode") {
+      if (active) renderModeOverlay(fb, active, modeDraft);
+    } else if (overlay === "chime") {
+      renderChimeOverlay(fb, prefs.chime);
+    } else if (overlay === "help") {
+      renderHelpOverlay(fb);
+    }
+  });
+
+  renderer.start();
+}
+
+main().catch((err) => {
+  console.error("Tempo fatal error:", err);
+  process.exit(1);
+});
