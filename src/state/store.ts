@@ -59,6 +59,7 @@ export interface StorageAdapter {
 
 export function createDefaultPreferences(): Preferences {
   return {
+    language: "zh",
     scene: "planet",
     catCoat: "calico",
     chime: "crystal",
@@ -218,6 +219,7 @@ function normalizePersistedData(raw: unknown): PersistedData {
   }
 
   const preferences: Preferences = {
+    language: rawPrefs.language === "en" || rawPrefs.language === "zh" ? rawPrefs.language : defaults.language,
     scene: VALID_SCENES.has(rawPrefs.scene as SceneId) ? (rawPrefs.scene as SceneId) : defaults.scene,
     catCoat: VALID_COATS.has(rawPrefs.catCoat as CatCoat)
       ? (rawPrefs.catCoat as CatCoat)

@@ -48,6 +48,7 @@ try {
   assert.equal(engine.getSlots().length, 6);
   assert.equal(engine.getPreferences().drawerOpen, false);
   assert.equal(engine.getPreferences().scene, "planet");
+  assert.equal(engine.getPreferences().language, "zh");
   assert.equal(engine.getSlot(0)?.name, "学习");
   assert.equal(engine.getSlot(1)?.name, "开发");
   assert.equal(engine.getSlot(2), null);
@@ -70,9 +71,11 @@ try {
   assert.equal(engine.unseenCompletedSlots.size, 0);
 
   // 3. Atomic persistence & crash recovery
+  engine.updatePreferences({ language: "en" });
   engine.persistNow();
   assert.ok(fs.existsSync(dataPath));
   const recoveredEngine = new ClockEngine({ storage: new AtomicJsonStorage(dataPath), audio });
+  assert.equal(recoveredEngine.getPreferences().language, "en");
   assert.equal(recoveredEngine.getSlot(0)?.status, "paused");
   assert.equal(recoveredEngine.getSlot(0)?.wasInterrupted, true);
   const resumed = recoveredEngine.quickResume();
@@ -199,6 +202,7 @@ try {
     "utf8",
   );
   const migrated = new AtomicJsonStorage(legacyPath).load();
+  assert.equal(migrated.preferences.language, "zh");
   assert.equal(migrated.preferences.scene, "planet");
   assert.equal(migrated.preferences.catCoat, "calico");
   assert.equal(Object.hasOwn(migrated.preferences, "fps"), false);

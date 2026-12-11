@@ -2,6 +2,8 @@
 
 export type RGB = readonly [number, number, number];
 
+export type Language = "zh" | "en";
+
 export type TimerMode = "flow" | "countdown";
 
 export type TimerStatus = "idle" | "running" | "paused" | "completed";
@@ -86,6 +88,7 @@ export interface SessionRecord {
 }
 
 export interface Preferences {
+  language: Language;
   scene: SceneId;
   catCoat: CatCoat;
   chime: ChimeId;
