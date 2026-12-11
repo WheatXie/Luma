@@ -22,6 +22,7 @@ import {
   type ModeDraft,
   type OverlayKind,
   type SlotEditorDraft,
+  type SlotEditorField,
   renderChimeOverlay,
   renderHelpOverlay,
   renderModeOverlay,
@@ -44,6 +45,24 @@ const CAT_COAT_NAMES: Record<CatCoat, string> = {
   ghost: "幽灵",
   sakura: "樱花",
 };
+
+const SLOT_EDITOR_FIELDS: readonly SlotEditorField[] = ["name", "mode", "minutes", "icon"];
+
+function stepMinutePreset(currentText: string, dir: 1 | -1): string {
+  const cur = parseInt(currentText || "25", 10) || 25;
+  const exactIdx = MINUTE_PRESETS.indexOf(cur as (typeof MINUTE_PRESETS)[number]);
+  if (exactIdx >= 0) {
+    return String(MINUTE_PRESETS[(exactIdx + dir + MINUTE_PRESETS.length) % MINUTE_PRESETS.length]);
+  }
+  if (dir === 1) {
+    const next = MINUTE_PRESETS.find((m) => m > cur);
+    return String(next ?? MINUTE_PRESETS[0]);
+  }
+  for (let i = MINUTE_PRESETS.length - 1; i >= 0; i--) {
+    if (MINUTE_PRESETS[i] < cur) return String(MINUTE_PRESETS[i]);
+  }
+  return String(MINUTE_PRESETS[MINUTE_PRESETS.length - 1]);
+}
 
 function slotDisplaySeconds(slot: TimerSlot | null): number {
   if (!slot) return 0;
@@ -74,7 +93,7 @@ async function main(): Promise<void> {
 
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
-    targetFps: 30,
+    targetFps: 24,
   });
 
   const isKittyTerminal = Boolean(
@@ -119,11 +138,14 @@ async function main(): Promise<void> {
     emblemIdx: 0,
     mode: "countdown",
     minutesText: "25",
+    focusedField: "name",
   };
-  let modeDraft: ModeDraft = { mode: "countdown", minutesText: "25" };
+  let modeDraft: ModeDraft = { mode: "countdown", minutesText: "25", focusedField: "mode" };
 
   let cachedAnalytics = engine.getAnalytics();
   let lastAnalyticsAt = 0;
+  let dirtyPersist = false;
+  let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const toast = (msg: string, sec = 2.4) => {
     toastText = msg;
@@ -131,10 +153,29 @@ async function main(): Promise<void> {
   };
 
   const persistCheckpoint = (flash = true) => {
+    if (persistDebounceTimer) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+    }
+    dirtyPersist = false;
     engine.persistNow();
     cachedAnalytics = engine.getAnalytics();
     lastAnalyticsAt = elapsedTime;
     if (flash) saveFlash = 1.0;
+  };
+
+  const schedulePersist = (flash = false) => {
+    dirtyPersist = true;
+    if (flash) saveFlash = 1.0;
+    if (persistDebounceTimer) clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      persistDebounceTimer = null;
+      if (!dirtyPersist) return;
+      dirtyPersist = false;
+      engine.persistNow();
+      cachedAnalytics = engine.getAnalytics();
+      lastAnalyticsAt = elapsedTime;
+    }, 800);
   };
 
   const openSlotEditor = (slotIdx: number) => {
@@ -147,6 +188,7 @@ async function main(): Promise<void> {
         emblemIdx: eIdx,
         mode: existing.mode,
         minutesText: String(Math.max(1, Math.round(existing.targetSeconds / 60))),
+        focusedField: "name",
       };
     } else {
       slotDraft = {
@@ -155,6 +197,7 @@ async function main(): Promise<void> {
         emblemIdx: slotIdx % EMBLEM_ORDER.length,
         mode: "countdown",
         minutesText: "25",
+        focusedField: "name",
       };
     }
     overlay = "slot_editor";
@@ -167,6 +210,11 @@ async function main(): Promise<void> {
 
   const shutdown = () => {
     clearInterval(saveTimer);
+    if (persistDebounceTimer) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+    }
+    dirtyPersist = false;
     engine.persistNow();
     kittyPet?.dispose();
     drawer.dispose();
@@ -200,47 +248,103 @@ async function main(): Promise<void> {
         });
         engine.selectSlot(slotDraft.slotIndex);
         drawerCursor = slotDraft.slotIndex;
-        persistCheckpoint(true);
+        schedulePersist(true);
         overlay = "none";
         toast(created.name);
         return;
       }
-      if (key.name === "tab") {
-        const idx = MODE_ORDER.indexOf(slotDraft.mode);
-        slotDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+      if (key.name === "tab" || key.name === "backtab") {
+        const curIdx = SLOT_EDITOR_FIELDS.indexOf(slotDraft.focusedField);
+        const step = key.shift || key.name === "backtab" ? -1 : 1;
+        slotDraft.focusedField =
+          SLOT_EDITOR_FIELDS[(curIdx + step + SLOT_EDITOR_FIELDS.length) % SLOT_EDITOR_FIELDS.length];
         return;
       }
-      if (key.name === "up") {
+
+      if (slotDraft.focusedField === "name") {
+        if (key.name === "down") {
+          slotDraft.focusedField = "mode";
+          return;
+        }
+        if (key.name === "up" || key.name === "left" || key.name === "right") {
+          return;
+        }
+        if (key.name === "backspace") {
+          const chars = [...slotDraft.name];
+          chars.pop();
+          slotDraft.name = chars.join("");
+          return;
+        }
+        if (key.sequence && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(key.sequence)) {
+          const currentChars = [...slotDraft.name];
+          const incoming = [...key.sequence];
+          const spaceLeft = Math.max(0, 16 - currentChars.length);
+          if (spaceLeft > 0) {
+            slotDraft.name += incoming.slice(0, spaceLeft).join("");
+          }
+        }
+        return;
+      }
+
+      if (slotDraft.focusedField === "mode") {
+        if (key.name === "up") {
+          slotDraft.focusedField = "name";
+          return;
+        }
+        if (key.name === "down") {
+          slotDraft.focusedField = "minutes";
+          return;
+        }
+        if (key.name === "left" || key.name === "right" || key.name === "space") {
+          const idx = MODE_ORDER.indexOf(slotDraft.mode);
+          slotDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+        }
+        return;
+      }
+
+      if (slotDraft.focusedField === "minutes") {
+        if (key.name === "up") {
+          slotDraft.focusedField = "mode";
+          return;
+        }
+        if (key.name === "down") {
+          slotDraft.focusedField = "icon";
+          return;
+        }
+        if (key.name === "left" || key.name === "right") {
+          slotDraft.minutesText = stepMinutePreset(slotDraft.minutesText, key.name === "right" ? 1 : -1);
+          return;
+        }
+        if (key.name === "backspace") {
+          slotDraft.minutesText = slotDraft.minutesText.slice(0, -1);
+          return;
+        }
+        if (key.sequence && /^[0-9]$/.test(key.sequence)) {
+          slotDraft.minutesText =
+            slotDraft.minutesText.length >= 3 ? key.sequence : slotDraft.minutesText + key.sequence;
+        }
+        return;
+      }
+
+      // focusedField === "icon" (4-col x 3-row icon grid)
+      if (key.name === "left") {
         slotDraft.emblemIdx = (slotDraft.emblemIdx - 1 + EMBLEM_ORDER.length) % EMBLEM_ORDER.length;
         return;
       }
-      if (key.name === "down") {
+      if (key.name === "right") {
         slotDraft.emblemIdx = (slotDraft.emblemIdx + 1) % EMBLEM_ORDER.length;
         return;
       }
-      if (key.name === "left" || key.name === "right") {
-        const cur = parseInt(slotDraft.minutesText || "25", 10) || 25;
-        let idx = MINUTE_PRESETS.indexOf(cur as (typeof MINUTE_PRESETS)[number]);
-        if (idx < 0) idx = 1;
-        idx = (idx + (key.name === "right" ? 1 : -1) + MINUTE_PRESETS.length) % MINUTE_PRESETS.length;
-        slotDraft.minutesText = String(MINUTE_PRESETS[idx]);
+      if (key.name === "down") {
+        slotDraft.emblemIdx = Math.min(EMBLEM_ORDER.length - 1, slotDraft.emblemIdx + 4);
         return;
       }
-      if (key.name === "backspace") {
-        const chars = [...slotDraft.name];
-        chars.pop();
-        slotDraft.name = chars.join("");
-        return;
-      }
-      if (key.sequence && /^[0-9]$/.test(key.sequence) && slotDraft.name.length === 0) {
-        // If typing digits directly before naming, allow editing minutes cleanly, or append if name started
-        const next = (slotDraft.minutesText === "25" ? "" : slotDraft.minutesText) + key.sequence;
-        slotDraft.minutesText = next.slice(0, 3);
-        return;
-      }
-      if (key.sequence && !key.ctrl && !key.meta && key.sequence.length === 1 && key.sequence >= " ") {
-        if ([...slotDraft.name].length < 16) slotDraft.name += key.sequence;
-        return;
+      if (key.name === "up") {
+        if (slotDraft.emblemIdx < 4) {
+          slotDraft.focusedField = "minutes";
+        } else {
+          slotDraft.emblemIdx -= 4;
+        }
       }
       return;
     }
@@ -253,22 +357,33 @@ async function main(): Promise<void> {
       if (key.name === "return" || key.name === "enter") {
         const mins = Math.max(1, Math.min(360, parseInt(modeDraft.minutesText || "25", 10) || 25));
         engine.updateActiveMode(modeDraft.mode, mins);
-        persistCheckpoint(true);
+        schedulePersist(true);
         overlay = "none";
         toast(`${MODE_LABELS[modeDraft.mode]} · ${mins}m`);
         return;
       }
-      if (key.name === "tab" || key.name === "up" || key.name === "down") {
-        const idx = MODE_ORDER.indexOf(modeDraft.mode);
-        modeDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+      if (key.name === "tab" || key.name === "backtab") {
+        modeDraft.focusedField = modeDraft.focusedField === "mode" ? "minutes" : "mode";
+        return;
+      }
+      if (modeDraft.focusedField === "mode") {
+        if (key.name === "down") {
+          modeDraft.focusedField = "minutes";
+          return;
+        }
+        if (key.name === "left" || key.name === "right" || key.name === "space") {
+          const idx = MODE_ORDER.indexOf(modeDraft.mode);
+          modeDraft.mode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+        }
+        return;
+      }
+      // focusedField === "minutes"
+      if (key.name === "up") {
+        modeDraft.focusedField = "mode";
         return;
       }
       if (key.name === "left" || key.name === "right") {
-        const cur = parseInt(modeDraft.minutesText || "25", 10) || 25;
-        let idx = MINUTE_PRESETS.indexOf(cur as (typeof MINUTE_PRESETS)[number]);
-        if (idx < 0) idx = 1;
-        idx = (idx + (key.name === "right" ? 1 : -1) + MINUTE_PRESETS.length) % MINUTE_PRESETS.length;
-        modeDraft.minutesText = String(MINUTE_PRESETS[idx]);
+        modeDraft.minutesText = stepMinutePreset(modeDraft.minutesText, key.name === "right" ? 1 : -1);
         return;
       }
       if (key.name === "backspace") {
@@ -276,16 +391,15 @@ async function main(): Promise<void> {
         return;
       }
       if (key.sequence && /^[0-9]$/.test(key.sequence)) {
-        const next = modeDraft.minutesText.length >= 3 ? key.sequence : modeDraft.minutesText + key.sequence;
-        modeDraft.minutesText = next;
-        return;
+        modeDraft.minutesText =
+          modeDraft.minutesText.length >= 3 ? key.sequence : modeDraft.minutesText + key.sequence;
       }
       return;
     }
 
     if (overlay === "chime") {
       if (key.name === "escape" || key.name === "return" || key.name === "enter" || key.name === "a") {
-        persistCheckpoint(false);
+        schedulePersist(false);
         overlay = "none";
         return;
       }
@@ -295,6 +409,7 @@ async function main(): Promise<void> {
         const step = key.name === "up" || key.name === "left" ? -1 : 1;
         const next = CHIME_ORDER[(idx + step + CHIME_ORDER.length) % CHIME_ORDER.length];
         engine.updatePreferences({ chime: next });
+        schedulePersist(false);
         audio.play(next);
         return;
       }
@@ -326,7 +441,7 @@ async function main(): Promise<void> {
       if (nextOpen) {
         drawerCursor = engine.getActiveIndex();
       }
-      persistCheckpoint(false);
+      schedulePersist(false);
       return;
     }
 
@@ -336,6 +451,7 @@ async function main(): Promise<void> {
       const slot = engine.getSlot(idx);
       if (slot) {
         engine.selectSlot(idx);
+        schedulePersist(false);
         toast(slot.name);
       } else {
         openSlotEditor(idx);
@@ -348,6 +464,7 @@ async function main(): Promise<void> {
         drawerCursor = (drawerCursor + (key.name === "down" ? 1 : -1) + 6) % 6;
         if (engine.getSlot(drawerCursor)) {
           engine.selectSlot(drawerCursor);
+          schedulePersist(false);
         }
       } else {
         // Even collapsed, Up/Down cycles occupied slots cleanly
@@ -357,6 +474,7 @@ async function main(): Promise<void> {
           const next = occupied[(pos + (key.name === "down" ? 1 : -1) + occupied.length) % occupied.length];
           drawerCursor = next;
           engine.selectSlot(next);
+          schedulePersist(false);
         }
       }
       return;
@@ -376,7 +494,7 @@ async function main(): Promise<void> {
         justStarted = true;
         idleSeconds = 0;
       }
-      persistCheckpoint(false);
+      schedulePersist(false);
       return;
     }
 
@@ -387,13 +505,13 @@ async function main(): Promise<void> {
         engine.updatePreferences({ seenHint: true });
         justStarted = true;
         idleSeconds = 0;
-        persistCheckpoint(false);
+        schedulePersist(false);
         const s = engine.getSlot(resumedIdx);
         if (s) toast(`${UI_ICONS.resume} ${s.name}`);
       } else {
         const t = engine.toggleSlotRun();
         if (t?.status === "running") justStarted = true;
-        persistCheckpoint(false);
+        schedulePersist(false);
       }
       return;
     }
@@ -410,6 +528,7 @@ async function main(): Promise<void> {
       modeDraft = {
         mode: active.mode,
         minutesText: String(Math.max(1, Math.round(active.targetSeconds / 60))),
+        focusedField: "mode",
       };
       overlay = "mode";
       return;
@@ -421,7 +540,7 @@ async function main(): Promise<void> {
       const idx = SCENE_ORDER.indexOf(cur);
       const next = SCENE_ORDER[(idx + 1) % SCENE_ORDER.length];
       engine.updatePreferences({ scene: next });
-      persistCheckpoint(false);
+      schedulePersist(false);
       toast(SCENES[next].label);
       return;
     }
@@ -432,7 +551,7 @@ async function main(): Promise<void> {
       const next = CAT_COATS[(idx + 1) % CAT_COATS.length];
       engine.updatePreferences({ catCoat: next });
       pet.setCoat(next);
-      persistCheckpoint(false);
+      schedulePersist(false);
       toast(`${CAT_COAT_NAMES[next]}`);
       return;
     }
@@ -449,14 +568,16 @@ async function main(): Promise<void> {
       engine.completeSlot();
       burstNonce += 1;
       completedFlashUntil = elapsedTime + 3.5;
-      persistCheckpoint(true);
+      cachedAnalytics = engine.getAnalytics();
+      lastAnalyticsAt = elapsedTime;
+      schedulePersist(true);
       toast(`${UI_ICONS.check} +${rec}`);
       return;
     }
 
     if (key.name === "x") {
       engine.resetSlot();
-      persistCheckpoint(false);
+      schedulePersist(false);
       toast("⟲ 已重置");
       return;
     }
@@ -464,7 +585,7 @@ async function main(): Promise<void> {
     if (key.name === "d") {
       if (engine.clearSlot(drawerCursor)) {
         drawerCursor = engine.getActiveIndex();
-        persistCheckpoint(true);
+        schedulePersist(true);
         toast("已清空框位");
       } else {
         toast("至少保留 1 个框位");
@@ -473,9 +594,9 @@ async function main(): Promise<void> {
     }
 
     if (key.name === "s") {
-      engine.persistNow();
       cachedAnalytics = engine.getAnalytics();
       lastAnalyticsAt = elapsedTime;
+      schedulePersist(false);
       overlay = "stats";
       return;
     }
@@ -503,7 +624,9 @@ async function main(): Promise<void> {
     if (completedSlots.length > 0) {
       burstNonce += 1;
       completedFlashUntil = elapsedTime + 3.6;
-      persistCheckpoint(true);
+      cachedAnalytics = engine.getAnalytics();
+      lastAnalyticsAt = elapsedTime;
+      schedulePersist(true);
       const doneSlot = engine.getSlot(completedSlots[0]);
       if (doneSlot) toast(`${UI_ICONS.spark} ${doneSlot.name} 完成!`);
     }
@@ -584,23 +707,33 @@ async function main(): Promise<void> {
     fb.fillRect(0, 0, cols, 1, toRgba(MOCHA_RGB.crust));
     fb.fillRect(0, rows - 1, cols, 1, toRgba(MOCHA_RGB.crust));
 
-    // 4. Clean zero-icon-soup 1-line Top Bar (`TEMPO` | `场景 · 任务 · 模式` | `● 今日 时长`)
+    // 4. Clean 1-line Top Bar (`TEMPO` | `icon 场景  ·  任务  ·  模式` | `● 今日 时长`)
     renderColorFlowBrand(fb, 2, 0, elapsedTime, MOCHA_RGB.crust);
-    const modeName = active ? (active.mode === "flow" ? "心流" : "专注") : "";
-    const activeTitle = active ? `${active.name} · ${modeName}` : "空位";
-    const midPill = `${sceneMeta.label}   ·   ${activeTitle}`;
-    const midX = Math.max(15, Math.floor((cols - cellWidth(midPill)) / 2));
-    fb.drawText(sceneMeta.label, midX, 0, toRgba(sceneMeta.runningA), toRgba(MOCHA_RGB.crust));
-    const sepX = midX + cellWidth(sceneMeta.label);
-    if (sepX + cellWidth(`   ·   ${activeTitle}`) < cols - 16) {
-      fb.drawText("   ·   ", sepX, 0, toRgba(MOCHA_RGB.muted), toRgba(MOCHA_RGB.crust));
-      fb.drawText(
-        activeTitle,
-        sepX + 7,
-        0,
-        toRgba(isRunning ? MOCHA_RGB.text : MOCHA_RGB.subtext),
-        toRgba(MOCHA_RGB.crust),
-      );
+    const sep = "  ·  ";
+    const sepW = cellWidth(sep);
+    const scenePart = `${sceneMeta.icon} ${sceneMeta.label}`;
+    const slotNamePart = active ? active.name : "空位";
+    const modePart = active ? (active.mode === "flow" ? "心流" : "限时") : "";
+    const midFull = active
+      ? `${scenePart}${sep}${slotNamePart}${sep}${modePart}`
+      : `${scenePart}${sep}${slotNamePart}`;
+    const topBg = toRgba(MOCHA_RGB.crust);
+    let curX = Math.max(15, Math.floor((cols - cellWidth(midFull)) / 2));
+
+    fb.drawText(scenePart, curX, 0, toRgba(sceneMeta.runningA), topBg);
+    curX += cellWidth(scenePart);
+
+    if (curX + sepW + cellWidth(slotNamePart) < cols - 16) {
+      fb.drawText(sep, curX, 0, toRgba(MOCHA_RGB.muted), topBg);
+      curX += sepW;
+      fb.drawText(slotNamePart, curX, 0, toRgba(isRunning ? MOCHA_RGB.text : MOCHA_RGB.subtext), topBg);
+      curX += cellWidth(slotNamePart);
+
+      if (modePart && curX + sepW + cellWidth(modePart) < cols - 16) {
+        fb.drawText(sep, curX, 0, toRgba(MOCHA_RGB.muted), topBg);
+        curX += sepW;
+        fb.drawText(modePart, curX, 0, toRgba(MOCHA_RGB.subtext), topBg);
+      }
     }
 
     const todayStr = formatHumanDuration(cachedAnalytics.todaySeconds);
@@ -683,9 +816,12 @@ async function main(): Promise<void> {
       kittyGraphics: kittyActive,
     });
 
-    // Render high-res Kitty RGBA cat cleanly when drawer is closed (and no modal overlays hide it)
-    if (kittyActive && kittyPet && drawerW < 4 && overlay === "none") {
-      kittyPet.render(fb, surface, pet.getRenderState(), Math.max(4, rows - 1), 3);
+    // Render high-res Kitty RGBA cat cleanly when no modal overlays hide it; skip only if overlapping open drawer
+    if (kittyActive && kittyPet && overlay === "none") {
+      const petState = pet.getRenderState();
+      if (drawerW < 4 || petState.x >= drawerW + 3) {
+        kittyPet.render(fb, surface, petState, Math.max(4, rows - 1), 3);
+      }
     }
 
     // 7. Restrained clean typography bottom keycap dock (strictly "音效" for A)

@@ -1,7 +1,7 @@
 /** Pure half-block pixel canvas with separate scene pixel layer & crisp sprite overlay */
 
-import type { OptimizedBuffer } from "@opentui/core";
-import { MOCHA_RGB, lerpRgb, toRgba } from "../theme/palette.ts";
+import { type OptimizedBuffer, RGBA } from "@opentui/core";
+import { MOCHA_RGB } from "../theme/palette.ts";
 import type { RGB } from "../types.ts";
 
 export function clamp(v: number, min: number, max: number): number {
@@ -16,18 +16,16 @@ export function hash3(ix: number, iy: number, iz: number): number {
   return (h >>> 0) / 4294967295;
 }
 
-const BAYER_4X4 = [
-  0, 8, 2, 10,
-  12, 4, 14, 6,
-  3, 11, 1, 9,
-  15, 7, 13, 5,
-] as const;
+const BAYER_4X4_NORM = new Float32Array([
+  0 / 16, 8 / 16, 2 / 16, 10 / 16,
+  12 / 16, 4 / 16, 14 / 16, 6 / 16,
+  3 / 16, 11 / 16, 1 / 16, 9 / 16,
+  15 / 16, 7 / 16, 13 / 16, 5 / 16,
+]);
 
 /** 4x4 ordered Bayer dithering threshold in [0, 1) for authentic luminous pixel shading */
 export function bayer4(x: number, y: number): number {
-  const ix = ((Math.floor(x) % 4) + 4) % 4;
-  const iy = ((Math.floor(y) % 4) + 4) % 4;
-  return BAYER_4X4[iy * 4 + ix] / 16;
+  return BAYER_4X4_NORM[((Math.floor(y) & 3) << 2) | (Math.floor(x) & 3)];
 }
 
 function fade5(t: number): number {
@@ -107,7 +105,10 @@ export function stepAndRenderSparks(
     const s = sparks[i];
     s.life += dt;
     if (s.life >= s.maxLife) {
-      sparks.splice(i, 1);
+      // Swap-remove avoids shifting remaining particles
+      const last = sparks.length - 1;
+      if (i !== last) sparks[i] = sparks[last];
+      sparks.pop();
       continue;
     }
     s.vx *= damp;
@@ -116,16 +117,21 @@ export function stepAndRenderSparks(
     s.py += s.vy * dt;
 
     const t = s.life / s.maxLife;
+    const k = t <= 0 ? 0 : t >= 1 ? 1 : t;
     const fade = Math.sin((1 - t) * Math.PI * 0.5);
-    const colRgb = lerpRgb(s.colorA, s.colorB, t);
-    surface.plotPixel(s.px, s.py, colRgb, fade);
+    const a = s.colorA;
+    const b = s.colorB;
+    const r = a[0] + (b[0] - a[0]) * k;
+    const g = a[1] + (b[1] - a[1]) * k;
+    const bl = a[2] + (b[2] - a[2]) * k;
+    surface.plotPixelRgb(s.px, s.py, r, g, bl, fade);
     if (s.hasGlow && fade > 0.38) {
       // Crisp 1px pixel shimmer halo (avoids boxy additive rectangles on single-pixel sparks)
       const soft = fade * 0.32;
-      surface.plotPixel(s.px - 1, s.py, colRgb, soft);
-      surface.plotPixel(s.px + 1, s.py, colRgb, soft);
-      surface.plotPixel(s.px, s.py - 1, colRgb, soft);
-      surface.plotPixel(s.px, s.py + 1, colRgb, soft);
+      surface.plotPixelRgb(s.px - 1, s.py, r, g, bl, soft);
+      surface.plotPixelRgb(s.px + 1, s.py, r, g, bl, soft);
+      surface.plotPixelRgb(s.px, s.py - 1, r, g, bl, soft);
+      surface.plotPixelRgb(s.px, s.py + 1, r, g, bl, soft);
     }
   }
 }
@@ -139,6 +145,10 @@ export class HybridSurface {
   public pixelAlpha = new Float32Array(0);
   public spriteRgb = new Float32Array(0);
   public spriteAlpha = new Float32Array(0);
+
+  // Reusable RGBA scratch objects for zero-GC flush() (setCell copies buffer[0..3] synchronously)
+  private readonly fgScratch: RGBA = RGBA.fromInts(0, 0, 0, 255);
+  private readonly bgScratch: RGBA = RGBA.fromInts(0, 0, 0, 255);
 
   public resize(cols: number, rows: number): void {
     const w = Math.max(0, cols | 0);
@@ -169,11 +179,17 @@ export class HybridSurface {
     const { cols, rows, bgRgb } = this;
     if (cols <= 0 || rows <= 0) return;
     const denom = rows > 1 ? rows - 1 : 1;
+    const tR = topRgb[0];
+    const tG = topRgb[1];
+    const tB = topRgb[2];
+    const dR = botRgb[0] - tR;
+    const dG = botRgb[1] - tG;
+    const dB = botRgb[2] - tB;
     for (let row = 0; row < rows; row++) {
       const t = row / denom;
-      const r = topRgb[0] + (botRgb[0] - topRgb[0]) * t;
-      const g = topRgb[1] + (botRgb[1] - topRgb[1]) * t;
-      const b = topRgb[2] + (botRgb[2] - topRgb[2]) * t;
+      const r = tR + dR * t;
+      const g = tG + dG * t;
+      const b = tB + dB * t;
       let base = row * cols * 3;
       for (let col = 0; col < cols; col++) {
         bgRgb[base] = r;
@@ -190,48 +206,64 @@ export class HybridSurface {
     const pRows = rows * 2;
     if (cols <= 0 || pRows <= 0) return;
     const denom = pRows > 1 ? pRows - 1 : 1;
+    const tR = topRgb[0];
+    const tG = topRgb[1];
+    const tB = topRgb[2];
+    const dR = botRgb[0] - tR;
+    const dG = botRgb[1] - tG;
+    const dB = botRgb[2] - tB;
+    pixelAlpha.fill(1);
     for (let py = 0; py < pRows; py++) {
       const t = py / denom;
-      const r = topRgb[0] + (botRgb[0] - topRgb[0]) * t;
-      const g = topRgb[1] + (botRgb[1] - topRgb[1]) * t;
-      const b = topRgb[2] + (botRgb[2] - topRgb[2]) * t;
-      const row = py >> 1;
-      const half = py & 1;
+      const r = tR + dR * t;
+      const g = tG + dG * t;
+      const b = tB + dB * t;
+      let c3 = (((py >> 1) * cols) * 2 + (py & 1)) * 3;
       for (let px = 0; px < cols; px++) {
-        const pIdx = (row * cols + px) * 2 + half;
-        const c3 = pIdx * 3;
         pixelRgb[c3] = r;
         pixelRgb[c3 + 1] = g;
         pixelRgb[c3 + 2] = b;
-        pixelAlpha[pIdx] = 1;
+        c3 += 6;
       }
+    }
+  }
+
+  /** Zero-allocation scalar RGB variant of plotPixel onto the half-block scene layer `(cols x rows*2)` */
+  public plotPixelRgb(px: number, py: number, r: number, g: number, b: number, alpha = 1): void {
+    if (alpha <= 0) return;
+    const x = Math.floor(px);
+    const y = Math.floor(py);
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.rows * 2) return;
+    const pIdx = ((y >> 1) * this.cols + x) * 2 + (y & 1);
+    const dstA = this.pixelAlpha[pIdx];
+    const c3 = pIdx * 3;
+    if (alpha >= 1) {
+      this.pixelRgb[c3] = r;
+      this.pixelRgb[c3 + 1] = g;
+      this.pixelRgb[c3 + 2] = b;
+      this.pixelAlpha[pIdx] = 1;
+      return;
+    }
+    if (dstA <= 0) {
+      this.pixelRgb[c3] = r;
+      this.pixelRgb[c3 + 1] = g;
+      this.pixelRgb[c3 + 2] = b;
+      this.pixelAlpha[pIdx] = alpha;
+      return;
+    }
+    const inv = 1 - alpha;
+    this.pixelRgb[c3] = this.pixelRgb[c3] * inv + r * alpha;
+    this.pixelRgb[c3 + 1] = this.pixelRgb[c3 + 1] * inv + g * alpha;
+    this.pixelRgb[c3 + 2] = this.pixelRgb[c3 + 2] * inv + b * alpha;
+    if (dstA < 1) {
+      const nextA = dstA + alpha * (1 - dstA);
+      this.pixelAlpha[pIdx] = nextA > 1 ? 1 : nextA;
     }
   }
 
   /** Alpha-blends a pixel onto the half-block scene layer `(cols x rows*2)` */
   public plotPixel(px: number, py: number, rgb: RGB, alpha = 1): void {
-    if (alpha <= 0) return;
-    const x = Math.floor(px);
-    const y = Math.floor(py);
-    if (x < 0 || x >= this.cols || y < 0 || y >= this.rows * 2) return;
-    const a = alpha >= 1 ? 1 : alpha;
-    const row = y >> 1;
-    const half = y & 1;
-    const pIdx = (row * this.cols + x) * 2 + half;
-    const dstA = this.pixelAlpha[pIdx];
-    const c3 = pIdx * 3;
-    if (dstA <= 0 || a >= 1) {
-      this.pixelRgb[c3] = rgb[0];
-      this.pixelRgb[c3 + 1] = rgb[1];
-      this.pixelRgb[c3 + 2] = rgb[2];
-      this.pixelAlpha[pIdx] = Math.max(dstA, a);
-      return;
-    }
-    const inv = 1 - a;
-    this.pixelRgb[c3] = this.pixelRgb[c3] * inv + rgb[0] * a;
-    this.pixelRgb[c3 + 1] = this.pixelRgb[c3 + 1] * inv + rgb[1] * a;
-    this.pixelRgb[c3 + 2] = this.pixelRgb[c3 + 2] * inv + rgb[2] * a;
-    this.pixelAlpha[pIdx] = Math.min(1, dstA + a * (1 - dstA));
+    this.plotPixelRgb(px, py, rgb[0], rgb[1], rgb[2], alpha);
   }
 
   /** Smooth additive quartic glow directly in half-block pixel coordinates `(cols x rows*2)` */
@@ -252,12 +284,15 @@ export class HybridSurface {
     const invRx = 1 / rx;
     const invRy = 1 / ry;
     const { cols, pixelRgb, pixelAlpha } = this;
+    const addR = rgb[0];
+    const addG = rgb[1];
+    const addB = rgb[2];
 
     for (let py = minY; py <= maxY; py++) {
       const ny = (py - cy) * invRy;
       const ny2 = ny * ny;
       if (ny2 >= 1) continue;
-      const row = py >> 1;
+      const rowBase = (py >> 1) * cols;
       const half = py & 1;
       for (let px = minX; px <= maxX; px++) {
         const nx = (px - cx) * invRx;
@@ -265,13 +300,17 @@ export class HybridSurface {
         if (d2 >= 1) continue;
         const oneMinus = 1 - d2;
         const w = oneMinus * oneMinus * intensity;
-        const pIdx = (row * cols + px) * 2 + half;
+        const pIdx = (rowBase + px) * 2 + half;
         const c3 = pIdx * 3;
-        pixelRgb[c3] = Math.min(255, pixelRgb[c3] + rgb[0] * w);
-        pixelRgb[c3 + 1] = Math.min(255, pixelRgb[c3 + 1] + rgb[1] * w);
-        pixelRgb[c3 + 2] = Math.min(255, pixelRgb[c3 + 2] + rgb[2] * w);
+        const nr = pixelRgb[c3] + addR * w;
+        const ng = pixelRgb[c3 + 1] + addG * w;
+        const nb = pixelRgb[c3 + 2] + addB * w;
+        pixelRgb[c3] = nr > 255 ? 255 : nr;
+        pixelRgb[c3 + 1] = ng > 255 ? 255 : ng;
+        pixelRgb[c3 + 2] = nb > 255 ? 255 : nb;
         if (pixelAlpha[pIdx] < 1) {
-          pixelAlpha[pIdx] = Math.min(1, pixelAlpha[pIdx] + w);
+          const na = pixelAlpha[pIdx] + w;
+          pixelAlpha[pIdx] = na > 1 ? 1 : na;
         }
       }
     }
@@ -291,13 +330,19 @@ export class HybridSurface {
     const dx = x1 - x0;
     const dy = y1 - y0;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+    const invSteps = 1 / steps;
+    const aR = rgbA[0];
+    const aG = rgbA[1];
+    const aB = rgbA[2];
+    const dR = rgbB[0] - aR;
+    const dG = rgbB[1] - aG;
+    const dB = rgbB[2] - aB;
+    const dA = alphaB - alphaA;
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
+      const t = i * invSteps;
       const px = Math.round(x0 + dx * t);
       const py = Math.round(y0 + dy * t);
-      const rgb = lerpRgb(rgbA, rgbB, t);
-      const a = alphaA + (alphaB - alphaA) * t;
-      this.plotPixel(px, py, rgb, a);
+      this.plotPixelRgb(px, py, aR + dR * t, aG + dG * t, aB + dB * t, alphaA + dA * t);
     }
   }
 
@@ -313,12 +358,15 @@ export class HybridSurface {
     const cx = Math.round(px);
     const cy = Math.round(py);
     this.plotPixel(cx, cy, coreRgb, alpha);
+    const armR = armRgb[0];
+    const armG = armRgb[1];
+    const armB = armRgb[2];
     for (let d = 1; d <= armLen; d++) {
       const a = alpha * (1 - (d - 1) / (armLen + 0.35)) * 0.85;
-      this.plotPixel(cx - d, cy, armRgb, a);
-      this.plotPixel(cx + d, cy, armRgb, a);
-      this.plotPixel(cx, cy - d, armRgb, a);
-      this.plotPixel(cx, cy + d, armRgb, a);
+      this.plotPixelRgb(cx - d, cy, armR, armG, armB, a);
+      this.plotPixelRgb(cx + d, cy, armR, armG, armB, a);
+      this.plotPixelRgb(cx, cy - d, armR, armG, armB, a);
+      this.plotPixelRgb(cx, cy + d, armR, armG, armB, a);
     }
   }
 
@@ -329,9 +377,7 @@ export class HybridSurface {
     const y = Math.floor(sy);
     if (x < 0 || x >= this.cols || y < 0 || y >= this.rows * 2) return;
     const a = alpha > 1 ? 1 : alpha;
-    const row = y >> 1;
-    const half = y & 1;
-    const pIdx = (row * this.cols + x) * 2 + half;
+    const pIdx = ((y >> 1) * this.cols + x) * 2 + (y & 1);
     const dstA = this.spriteAlpha[pIdx];
     const c3 = pIdx * 3;
     if (dstA <= 0) {
@@ -345,9 +391,10 @@ export class HybridSurface {
     const outA = a + dstA * inv;
     if (outA > 0) {
       const dstWeight = dstA * inv;
-      this.spriteRgb[c3] = (rgb[0] * a + this.spriteRgb[c3] * dstWeight) / outA;
-      this.spriteRgb[c3 + 1] = (rgb[1] * a + this.spriteRgb[c3 + 1] * dstWeight) / outA;
-      this.spriteRgb[c3 + 2] = (rgb[2] * a + this.spriteRgb[c3 + 2] * dstWeight) / outA;
+      const invOutA = 1 / outA;
+      this.spriteRgb[c3] = (rgb[0] * a + this.spriteRgb[c3] * dstWeight) * invOutA;
+      this.spriteRgb[c3 + 1] = (rgb[1] * a + this.spriteRgb[c3 + 1] * dstWeight) * invOutA;
+      this.spriteRgb[c3 + 2] = (rgb[2] * a + this.spriteRgb[c3 + 2] * dstWeight) * invOutA;
     }
     this.spriteAlpha[pIdx] = outA;
   }
@@ -388,13 +435,16 @@ export class HybridSurface {
     for (let row = minR; row <= maxR; row++) {
       const ny = (row - centerRow) * invRy;
       const ny2 = ny * ny;
+      if (ny2 > 4.765) continue;
+      const rowBase = row * cols;
       for (let col = minC; col <= maxC; col++) {
         const nx = (col - centerCol) * invRx;
         const d2 = nx * nx + ny2;
+        if (d2 > 4.765) continue; // exp(-4.765 * 1.45) < 0.001
         const gauss = Math.exp(-d2 * 1.45);
         if (gauss < 0.001) continue;
         const dim = 1 - amt * gauss;
-        const idx = row * cols + col;
+        const idx = rowBase + col;
         const c3 = idx * 3;
         bgRgb[c3] *= dim;
         bgRgb[c3 + 1] *= dim;
@@ -455,47 +505,92 @@ export class HybridSurface {
     imgW: number,
     imgH: number,
   ): void {
+    if (imgW <= 0 || imgH <= 0) return;
     const pRows = this.rows * 2;
     const { cols, bgRgb, pixelRgb, pixelAlpha } = this;
-    const [fallbackR, fallbackG, fallbackB] = MOCHA_RGB.crust;
+    const fallbackR = MOCHA_RGB.crust[0];
+    const fallbackG = MOCHA_RGB.crust[1];
+    const fallbackB = MOCHA_RGB.crust[2];
+    const baseY = rowStart * 2;
+    const scaleY = (cellRows * 2) / imgH;
+    const scaleX = cellCols / imgW;
+    const rowBytes = imgW * 4;
+
+    let prevSy = -2147483648;
 
     for (let iy = 0; iy < imgH; iy++) {
-      const sy = Math.floor(rowStart * 2 + ((iy + 0.5) / imgH) * (cellRows * 2));
-      const inY = sy >= 0 && sy < pRows;
-      const tRow = sy >> 1;
-      const half = sy & 1;
+      const sy = Math.floor(baseY + (iy + 0.5) * scaleY);
+      const rowDst = iy * rowBytes;
 
-      for (let ix = 0; ix < imgW; ix++) {
-        const sx = Math.floor(colStart + ((ix + 0.5) / imgW) * cellCols);
-        const dst = (iy * imgW + ix) * 4;
+      if (iy > 0 && sy === prevSy) {
+        outRgba.copyWithin(rowDst, rowDst - rowBytes, rowDst);
+        continue;
+      }
+      prevSy = sy;
 
-        if (!inY || sx < 0 || sx >= cols) {
+      if (sy < 0 || sy >= pRows) {
+        let dst = rowDst;
+        for (let ix = 0; ix < imgW; ix++) {
           outRgba[dst] = fallbackR;
           outRgba[dst + 1] = fallbackG;
           outRgba[dst + 2] = fallbackB;
           outRgba[dst + 3] = 255;
-          continue;
+          dst += 4;
         }
+        continue;
+      }
 
-        const idx = tRow * cols + sx;
-        const c3 = idx * 3;
-        const pIdx = idx * 2 + half;
-        const pA = pixelAlpha[pIdx];
-        let r = bgRgb[c3];
-        let g = bgRgb[c3 + 1];
-        let b = bgRgb[c3 + 2];
-        if (pA > 0) {
-          const p3 = pIdx * 3;
-          const inv = 1 - pA;
-          r = r * inv + pixelRgb[p3] * pA;
-          g = g * inv + pixelRgb[p3 + 1] * pA;
-          b = b * inv + pixelRgb[p3 + 2] * pA;
+      const rowBase = (sy >> 1) * cols;
+      const half = sy & 1;
+      let prevSx = -2147483648;
+      let uR = fallbackR;
+      let uG = fallbackG;
+      let uB = fallbackB;
+      let dst = rowDst;
+
+      for (let ix = 0; ix < imgW; ix++) {
+        const sx = Math.floor(colStart + (ix + 0.5) * scaleX);
+        if (sx !== prevSx) {
+          prevSx = sx;
+          if (sx < 0 || sx >= cols) {
+            uR = fallbackR;
+            uG = fallbackG;
+            uB = fallbackB;
+          } else {
+            const idx = rowBase + sx;
+            const pIdx = idx * 2 + half;
+            const pA = pixelAlpha[pIdx];
+            if (pA >= 1) {
+              const p3 = pIdx * 3;
+              const r = pixelRgb[p3];
+              const g = pixelRgb[p3 + 1];
+              const b = pixelRgb[p3 + 2];
+              uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
+              uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
+              uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
+            } else {
+              const c3 = idx * 3;
+              let r = bgRgb[c3];
+              let g = bgRgb[c3 + 1];
+              let b = bgRgb[c3 + 2];
+              if (pA > 0) {
+                const p3 = pIdx * 3;
+                const inv = 1 - pA;
+                r = r * inv + pixelRgb[p3] * pA;
+                g = g * inv + pixelRgb[p3 + 1] * pA;
+                b = b * inv + pixelRgb[p3 + 2] * pA;
+              }
+              uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
+              uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
+              uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
+            }
+          }
         }
-
-        outRgba[dst] = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
-        outRgba[dst + 1] = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
-        outRgba[dst + 2] = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
+        outRgba[dst] = uR;
+        outRgba[dst + 1] = uG;
+        outRgba[dst + 2] = uB;
         outRgba[dst + 3] = 255;
+        dst += 4;
       }
     }
   }
@@ -505,18 +600,23 @@ export class HybridSurface {
     const maxH = Math.min(this.rows, buffer.height - offsetY);
     if (maxW <= 0 || maxH <= 0) return;
 
-    const { cols, bgRgb, pixelRgb, pixelAlpha, spriteRgb, spriteAlpha } = this;
+    const { cols, bgRgb, pixelRgb, pixelAlpha, spriteRgb, spriteAlpha, fgScratch, bgScratch } = this;
+    const fgBuf = fgScratch.buffer;
+    const bgBuf = bgScratch.buffer;
+    const fgM0 = fgBuf[0] & 0xff00;
+    const fgM1 = fgBuf[1] & 0xff00;
+    const fgM2 = fgBuf[2] & 0xff00;
+    const bgM0 = bgBuf[0] & 0xff00;
+    const bgM1 = bgBuf[1] & 0xff00;
+    const bgM2 = bgBuf[2] & 0xff00;
 
     for (let row = 0; row < maxH; row++) {
       const destY = row + offsetY;
       if (destY < 0) continue;
-      for (let col = 0; col < maxW; col++) {
-        const idx = row * cols + col;
-        const c3 = idx * 3;
-        const bgR = bgRgb[c3];
-        const bgG = bgRgb[c3 + 1];
-        const bgB = bgRgb[c3 + 2];
+      const rowBase = row * cols;
 
+      for (let col = 0; col < maxW; col++) {
+        const idx = rowBase + col;
         const topP = idx * 2;
         const botP = topP + 1;
         const pTopA = pixelAlpha[topP];
@@ -524,14 +624,41 @@ export class HybridSurface {
         const sTopA = spriteAlpha[topP];
         const sBotA = spriteAlpha[botP];
 
+        // Fast path: fully opaque pixel layer with no sprite overlay (common case for full-canvas scenes)
+        if (pTopA >= 1 && pBotA >= 1 && sTopA <= 0.005 && sBotA <= 0.005) {
+          const top3 = topP * 3;
+          const topR = pixelRgb[top3];
+          const topG = pixelRgb[top3 + 1];
+          const topB = pixelRgb[top3 + 2];
+          const botR = pixelRgb[top3 + 3];
+          const botG = pixelRgb[top3 + 4];
+          const botB = pixelRgb[top3 + 5];
+
+          fgBuf[0] = fgM0 | (topR <= 0 ? 0 : topR >= 255 ? 255 : (topR + 0.5) | 0);
+          fgBuf[1] = fgM1 | (topG <= 0 ? 0 : topG >= 255 ? 255 : (topG + 0.5) | 0);
+          fgBuf[2] = fgM2 | (topB <= 0 ? 0 : topB >= 255 ? 255 : (topB + 0.5) | 0);
+          bgBuf[0] = bgM0 | (botR <= 0 ? 0 : botR >= 255 ? 255 : (botR + 0.5) | 0);
+          bgBuf[1] = bgM1 | (botG <= 0 ? 0 : botG >= 255 ? 255 : (botG + 0.5) | 0);
+          bgBuf[2] = bgM2 | (botB <= 0 ? 0 : botB >= 255 ? 255 : (botB + 0.5) | 0);
+          buffer.setCell(col, destY, "▀", fgScratch, bgScratch);
+          continue;
+        }
+
+        const c3 = idx * 3;
+        const bgR = bgRgb[c3];
+        const bgG = bgRgb[c3 + 1];
+        const bgB = bgRgb[c3 + 2];
+
         if (pTopA <= 0.005 && pBotA <= 0.005 && sTopA <= 0.005 && sBotA <= 0.005) {
-          const bgRgba = toRgba([bgR, bgG, bgB]);
-          buffer.setCell(col, destY, " ", bgRgba, bgRgba);
+          bgBuf[0] = bgM0 | (bgR <= 0 ? 0 : bgR >= 255 ? 255 : (bgR + 0.5) | 0);
+          bgBuf[1] = bgM1 | (bgG <= 0 ? 0 : bgG >= 255 ? 255 : (bgG + 0.5) | 0);
+          bgBuf[2] = bgM2 | (bgB <= 0 ? 0 : bgB >= 255 ? 255 : (bgB + 0.5) | 0);
+          buffer.setCell(col, destY, " ", bgScratch, bgScratch);
           continue;
         }
 
         const top3 = topP * 3;
-        const bot3 = botP * 3;
+        const bot3 = top3 + 3;
 
         const pTopInv = 1 - pTopA;
         let topR = bgR * pTopInv + pixelRgb[top3] * pTopA;
@@ -556,7 +683,13 @@ export class HybridSurface {
           botB = botB * sInv + spriteRgb[bot3 + 2] * sBotA;
         }
 
-        buffer.setCell(col, destY, "▀", toRgba([topR, topG, topB]), toRgba([botR, botG, botB]));
+        fgBuf[0] = fgM0 | (topR <= 0 ? 0 : topR >= 255 ? 255 : (topR + 0.5) | 0);
+        fgBuf[1] = fgM1 | (topG <= 0 ? 0 : topG >= 255 ? 255 : (topG + 0.5) | 0);
+        fgBuf[2] = fgM2 | (topB <= 0 ? 0 : topB >= 255 ? 255 : (topB + 0.5) | 0);
+        bgBuf[0] = bgM0 | (botR <= 0 ? 0 : botR >= 255 ? 255 : (botR + 0.5) | 0);
+        bgBuf[1] = bgM1 | (botG <= 0 ? 0 : botG >= 255 ? 255 : (botG + 0.5) | 0);
+        bgBuf[2] = bgM2 | (botB <= 0 ? 0 : botB >= 255 ? 255 : (botB + 0.5) | 0);
+        buffer.setCell(col, destY, "▀", fgScratch, bgScratch);
       }
     }
   }

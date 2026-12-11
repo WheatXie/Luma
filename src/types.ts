@@ -15,11 +15,16 @@ export type CatAction =
   | "groom_paw"
   | "walk_left"
   | "walk_right"
+  | "run_left"
+  | "run_right"
   | "stretch"
   | "yawn"
   | "sleep_curl"
   | "sleep_loaf"
-  | "happy_hop";
+  | "happy_hop"
+  | "crouch_stalk"
+  | "pounce_bug"
+  | "look_up";
 
 export type ChimeId = "crystal" | "marimba" | "chime" | "pulse" | "mute";
 

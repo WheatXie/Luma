@@ -14,23 +14,29 @@ import type { AnalyticsSummary, ChimeId, EmblemId, RGB, TimerMode, TimerSlot } f
 
 export type OverlayKind = "none" | "stats" | "slot_editor" | "mode" | "chime" | "help";
 
+export type SlotEditorField = "name" | "mode" | "minutes" | "icon";
+
 export interface SlotEditorDraft {
   slotIndex: number;
   name: string;
   emblemIdx: number;
   mode: TimerMode;
   minutesText: string;
+  focusedField: SlotEditorField;
 }
+
+export type ModeField = "mode" | "minutes";
 
 export interface ModeDraft {
   mode: TimerMode;
   minutesText: string;
+  focusedField: ModeField;
 }
 
 export const MINUTE_PRESETS = [15, 25, 30, 45, 60, 90] as const;
 export const MODE_ORDER: readonly TimerMode[] = ["countdown", "flow"];
 export const MODE_LABELS: Record<TimerMode, string> = {
-  countdown: "专注模式",
+  countdown: "限时模式",
   flow: "心流模式",
 };
 
@@ -209,6 +215,20 @@ export function renderStatsOverlay(
   drawCentered(buf, "S / Esc 关闭", box.x + box.w / 2, box.y + box.h - 2, MOCHA_RGB.muted, bg);
 }
 
+function clipEndToCells(str: string, maxCells: number): string {
+  if (cellWidth(str) <= maxCells) return str;
+  const chars = [...str];
+  let out = "";
+  let w = 0;
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const cw = cellWidth(chars[i]);
+    if (w + cw > maxCells) break;
+    out = chars[i] + out;
+    w += cw;
+  }
+  return out;
+}
+
 export function renderSlotEditorOverlay(
   buf: OptimizedBuffer,
   draft: SlotEditorDraft,
@@ -217,41 +237,72 @@ export function renderSlotEditorOverlay(
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
+  const barX = lx - 2;
 
-  // Name field
-  buf.drawText("名称", lx, box.y + 2, toRgba(MOCHA_RGB.muted), bgRgba);
+  const isName = draft.focusedField === "name";
+  const isMode = draft.focusedField === "mode";
+  const isMins = draft.focusedField === "minutes";
+  const isIcon = draft.focusedField === "icon";
+
+  // Row 1: Name field
+  if (isName) {
+    buf.drawText("▏", barX, box.y + 2, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("名称", lx, box.y + 2, toRgba(isName ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const inputW = box.w - 13;
-  buf.fillRect(lx + 6, box.y + 2, inputW, 1, toRgba(MOCHA_RGB.surfaceHi));
-  const shown = `${draft.name}▏`;
-  buf.drawText(shown.slice(-inputW), lx + 7, box.y + 2, toRgba(MOCHA_RGB.text), toRgba(MOCHA_RGB.surfaceHi));
+  const nameBg = isName ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
+  buf.fillRect(lx + 6, box.y + 2, inputW, 1, toRgba(nameBg));
+  const shown = isName ? `${draft.name}▏` : draft.name || "未命名";
+  const nameCol = isName ? MOCHA_RGB.text : draft.name ? MOCHA_RGB.subtext : MOCHA_RGB.muted;
+  buf.drawText(clipEndToCells(shown, Math.max(4, inputW - 2)), lx + 7, box.y + 2, toRgba(nameCol), toRgba(nameBg));
 
-  // Mode toggle
-  buf.drawText("模式", lx, box.y + 4, toRgba(MOCHA_RGB.muted), bgRgba);
+  // Row 2: Mode toggle
+  if (isMode) {
+    buf.drawText("▏", barX, box.y + 4, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("模式", lx, box.y + 4, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   let mx = lx + 6;
   for (const m of MODE_ORDER) {
     const active = m === draft.mode;
     const lbl = active ? `[${MODE_LABELS[m]}]` : ` ${MODE_LABELS[m]} `;
-    buf.drawText(lbl, mx, box.y + 4, toRgba(active ? MOCHA_RGB.sakura : MOCHA_RGB.subtext), bgRgba);
+    const pillBg = active && isMode ? MOCHA_RGB.surfaceHi : bg;
+    const pillFg = active
+      ? isMode
+        ? MOCHA_RGB.sakura
+        : MOCHA_RGB.text
+      : isMode
+        ? MOCHA_RGB.subtext
+        : MOCHA_RGB.muted;
+    buf.drawText(lbl, mx, box.y + 4, toRgba(pillFg), toRgba(pillBg));
     mx += cellWidth(lbl) + 2;
   }
 
-  // Minutes (preset + numeric typing)
-  buf.drawText("时长", lx, box.y + 6, toRgba(MOCHA_RGB.muted), bgRgba);
+  // Row 3: Minutes (preset + numeric typing)
+  if (isMins) {
+    buf.drawText("▏", barX, box.y + 6, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("时长", lx, box.y + 6, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const minsVal = Math.max(1, parseInt(draft.minutesText || "25", 10) || 25);
-  buf.fillRect(lx + 6, box.y + 6, 8, 1, toRgba(MOCHA_RGB.surfaceHi));
-  buf.drawText(`${draft.minutesText || ""}m`, lx + 7, box.y + 6, toRgba(MOCHA_RGB.teal), toRgba(MOCHA_RGB.surfaceHi));
+  const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
+  buf.fillRect(lx + 6, box.y + 6, 8, 1, toRgba(minBg));
+  const minDisplay = isMins ? `${draft.minutesText}▏m` : `${draft.minutesText || "25"}m`;
+  buf.drawText(minDisplay, lx + 7, box.y + 6, toRgba(isMins ? MOCHA_RGB.teal : MOCHA_RGB.subtext), toRgba(minBg));
   let px = lx + 16;
   for (const m of MINUTE_PRESETS) {
     const active = m === minsVal;
     const lbl = active ? `[${m}]` : `${m}`;
     if (px + lbl.length + 2 < box.x + box.w - 2) {
-      buf.drawText(lbl, px, box.y + 6, toRgba(active ? MOCHA_RGB.mint : MOCHA_RGB.muted), bgRgba);
+      const pCol = active ? (isMins ? MOCHA_RGB.mint : MOCHA_RGB.subtext) : MOCHA_RGB.muted;
+      buf.drawText(lbl, px, box.y + 6, toRgba(pCol), bgRgba);
       px += lbl.length + 2;
     }
   }
 
-  // 12 recognizable Nerd Font slot icons (4 per row x 3 rows)
-  buf.drawText("图标", lx, box.y + 8, toRgba(MOCHA_RGB.muted), bgRgba);
+  // Row 4: 12 recognizable Nerd Font slot icons (4 per row x 3 rows)
+  if (isIcon) {
+    buf.drawText("▏", barX, box.y + 8, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("图标", lx, box.y + 8, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const gridX = lx + 6;
   const gridY = box.y + 8;
   for (let i = 0; i < EMBLEM_ORDER.length; i++) {
@@ -263,19 +314,27 @@ export function renderSlotEditorOverlay(
     const ex = gridX + colIdx * 12;
     const ey = gridY + rowIdx;
     const selected = i === draft.emblemIdx;
-    const cellBg = selected ? MOCHA_RGB.surfaceHi : bg;
+    const cellBg = selected ? (isIcon ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base) : bg;
     const cellBgRgba = toRgba(cellBg);
     if (selected) {
       buf.fillRect(ex - 1, ey, 11, 1, cellBgRgba);
-      buf.drawText("▏", ex - 1, ey, toRgba(MOCHA_RGB.sakura), cellBgRgba);
+      buf.drawText("▏", ex - 1, ey, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.border), cellBgRgba);
     }
-    buf.drawText(spec.glyph, ex + 1, ey, toRgba(accent.aRgb), cellBgRgba);
-    buf.drawText(spec.label, ex + 3, ey, toRgba(selected ? MOCHA_RGB.text : MOCHA_RGB.subtext), cellBgRgba);
+    const glyphCol = selected || isIcon ? accent.aRgb : lerpRgb(accent.aRgb, MOCHA_RGB.muted, 0.45);
+    const labelCol = selected
+      ? isIcon
+        ? MOCHA_RGB.text
+        : MOCHA_RGB.subtext
+      : isIcon
+        ? MOCHA_RGB.subtext
+        : MOCHA_RGB.muted;
+    buf.drawText(spec.glyph, ex + 1, ey, toRgba(glyphCol), cellBgRgba);
+    buf.drawText(spec.label, ex + 3, ey, toRgba(labelCol), cellBgRgba);
   }
 
   drawCentered(
     buf,
-    "Tab 模式 · ↑↓ 图标 · ←→ 预设时长 · 数字键自定义 · Enter 保存",
+    "↑↓ / Tab 切换行 · ←→ 选择 · Enter 保存 · Esc 取消",
     box.x + box.w / 2,
     box.y + box.h - 2,
     MOCHA_RGB.muted,
@@ -284,37 +343,58 @@ export function renderSlotEditorOverlay(
 }
 
 export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: ModeDraft): void {
-  const box = drawPanel(buf, 52, 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
+  const box = drawPanel(buf, 58, 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
+  const barX = lx - 2;
 
-  buf.drawText("模式", lx, box.y + 3, toRgba(MOCHA_RGB.muted), bgRgba);
+  const isMode = draft.focusedField === "mode";
+  const isMins = draft.focusedField === "minutes";
+
+  if (isMode) {
+    buf.drawText("▏", barX, box.y + 3, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("模式", lx, box.y + 3, toRgba(isMode ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   let mx = lx + 6;
   for (const m of MODE_ORDER) {
     const active = m === draft.mode;
     const lbl = active ? `[${MODE_LABELS[m]}]` : ` ${MODE_LABELS[m]} `;
-    buf.drawText(lbl, mx, box.y + 3, toRgba(active ? MOCHA_RGB.lavender : MOCHA_RGB.subtext), bgRgba);
+    const pillBg = active && isMode ? MOCHA_RGB.surfaceHi : bg;
+    const pillFg = active
+      ? isMode
+        ? MOCHA_RGB.lavender
+        : MOCHA_RGB.text
+      : isMode
+        ? MOCHA_RGB.subtext
+        : MOCHA_RGB.muted;
+    buf.drawText(lbl, mx, box.y + 3, toRgba(pillFg), toRgba(pillBg));
     mx += cellWidth(lbl) + 2;
   }
 
-  buf.drawText("分钟", lx, box.y + 5, toRgba(MOCHA_RGB.muted), bgRgba);
+  if (isMins) {
+    buf.drawText("▏", barX, box.y + 5, toRgba(MOCHA_RGB.sakura), bgRgba);
+  }
+  buf.drawText("时长", lx, box.y + 5, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const curVal = parseInt(draft.minutesText || "25", 10) || 25;
-  buf.fillRect(lx + 6, box.y + 5, 8, 1, toRgba(MOCHA_RGB.surfaceHi));
-  buf.drawText(`${draft.minutesText || ""}m`, lx + 7, box.y + 5, toRgba(MOCHA_RGB.mint), toRgba(MOCHA_RGB.surfaceHi));
+  const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
+  buf.fillRect(lx + 6, box.y + 5, 8, 1, toRgba(minBg));
+  const minDisplay = isMins ? `${draft.minutesText}▏m` : `${draft.minutesText || "25"}m`;
+  buf.drawText(minDisplay, lx + 7, box.y + 5, toRgba(isMins ? MOCHA_RGB.mint : MOCHA_RGB.subtext), toRgba(minBg));
   let tx = lx + 16;
   for (const mins of MINUTE_PRESETS) {
     const active = mins === curVal;
     const lbl = active ? `[${mins}]` : `${mins}`;
     if (tx + lbl.length + 2 < box.x + box.w - 2) {
-      buf.drawText(lbl, tx, box.y + 5, toRgba(active ? MOCHA_RGB.teal : MOCHA_RGB.muted), bgRgba);
+      const pCol = active ? (isMins ? MOCHA_RGB.teal : MOCHA_RGB.subtext) : MOCHA_RGB.muted;
+      buf.drawText(lbl, tx, box.y + 5, toRgba(pCol), bgRgba);
       tx += lbl.length + 2;
     }
   }
 
   drawCentered(
     buf,
-    "Tab/↑↓ 模式 · ←→ 预设 · 数字键直输 · Enter 应用",
+    "↑↓ / Tab 切换行 · ←→ 选择 · Enter 应用 · Esc 取消",
     box.x + box.w / 2,
     box.y + box.h - 2,
     MOCHA_RGB.muted,
@@ -361,7 +441,7 @@ export function renderHelpOverlay(buf: OptimizedBuffer): void {
     ["Tab", "展开 / 收起抽屉", MOCHA_RGB.teal],
     ["1 - 6", "切换 1~6 号框位", MOCHA_RGB.lavender],
     ["N / Enter", "编辑 / 新建框位", MOCHA_RGB.sakura],
-    ["M", "模式与专注时长", MOCHA_RGB.lavender],
+    ["M", "模式与限时时长", MOCHA_RGB.lavender],
     ["B", "切换像素场景", MOCHA_RGB.sky],
     ["K", "切换小猫毛色 (含幽灵/樱花)", MOCHA_RGB.peach],
     ["A", "设置提示音效", MOCHA_RGB.amber],

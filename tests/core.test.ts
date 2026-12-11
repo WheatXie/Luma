@@ -11,6 +11,7 @@ import { PixelPet } from "../src/render/pet.ts";
 import { createSceneMap } from "../src/render/scenes/index.ts";
 import { HybridSurface } from "../src/render/surface.ts";
 import { SCENE_ORDER, SCENES } from "../src/theme/palette.ts";
+import { MODE_LABELS } from "../src/render/overlays.ts";
 import type { CatCoat } from "../src/types.ts";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tempo-v3-test-"));
@@ -109,16 +110,19 @@ try {
   assert.equal(afterDim.length, 3);
   assert.ok(afterDim[0] <= beforeDim[0]);
 
-  // Per-scene running vs idle palettes are distinct and harmonized
+  // Per-scene running vs idle palettes are distinct and harmonized, with scene icons
   for (const id of SCENE_ORDER) {
     const meta = SCENES[id];
     assert.notDeepEqual(meta.runningA, meta.idleA);
     assert.notDeepEqual(meta.runningB, meta.idleB);
+    assert.ok(meta.icon.length > 0);
   }
+  assert.equal(MODE_LABELS.countdown, "限时模式");
+  assert.equal(MODE_LABELS.flow, "心流模式");
 
   // RGBA pixel sampling writes opaque background samples matching image dimensions
-  const rgbaOut = new Uint8Array(152 * 112 * 4);
-  surface.samplePixelRgba(8, 31, 11, 4, rgbaOut, 152, 112);
+  const rgbaOut = new Uint8Array(132 * 78 * 4);
+  surface.samplePixelRgba(8, 31, 13, 4, rgbaOut, 132, 78);
   assert.equal(rgbaOut[3], 255);
   assert.equal(rgbaOut[rgbaOut.length - 1], 255);
 
@@ -137,6 +141,26 @@ try {
     assert.equal(st.coat, coat);
     pet.render(surface, 35);
   }
+
+  // Verify extended roaming & bug-pounce mini-scene over 40s awake simulation
+  const activePet = new PixelPet("calico");
+  let sawBug = false;
+  let maxXSeen = 0;
+  for (let step = 0; step < 400; step++) {
+    activePet.update(0.1, {
+      isRunning: true,
+      isPaused: false,
+      idleSeconds: 0,
+      justCompleted: false,
+      justStarted: false,
+      cols: 120,
+    });
+    const st = activePet.getRenderState();
+    if (st.bug?.active) sawBug = true;
+    if (st.x > maxXSeen) maxXSeen = st.x;
+  }
+  assert.ok(sawBug, "Expected awake cat to encounter fluttering bug");
+  assert.ok(maxXSeen > 22, `Expected cat to roam widely across lower floor, got maxX=${maxXSeen}`);
 
   // 6. Legacy v3 preferences gracefully migrate to v4 defaults
   const legacyPath = path.join(tmpDir, "legacy.json");

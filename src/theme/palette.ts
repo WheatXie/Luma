@@ -104,7 +104,7 @@ export const SCENES: Record<SceneId, SceneMeta> = {
   planet: {
     id: "planet",
     label: "星海蓝球",
-    icon: "✦",
+    icon: "󰇧",
     accentA: hexToRgb("#6ef8f0"),
     accentB: hexToRgb("#a8e8ff"),
     runningA: hexToRgb("#6ef8f0"), // luminous crystal aqua
@@ -115,7 +115,7 @@ export const SCENES: Record<SceneId, SceneMeta> = {
   sakura_lake: {
     id: "sakura_lake",
     label: "樱月星湖",
-    icon: "✿",
+    icon: "󰌪",
     accentA: hexToRgb("#ffa8d0"),
     accentB: hexToRgb("#ffe5c4"),
     runningA: hexToRgb("#ffa8d0"), // luminous blossom sakura

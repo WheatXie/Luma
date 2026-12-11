@@ -1,6 +1,6 @@
 /** Scene 1: 星海蓝球 (Crystal Blue Planet) — pure half-block luminous pixel art */
 
-import { MOCHA_RGB, hexToRgb, lerpRgb } from "../../theme/palette.ts";
+import { MOCHA_RGB, hexToRgb } from "../../theme/palette.ts";
 import type { RGB, SceneContext } from "../../types.ts";
 import {
   HybridSurface,
@@ -37,6 +37,10 @@ interface ShootingStar {
 
 const SKY_TOP = hexToRgb("#0a0d19");
 const SKY_BOT = hexToRgb("#181e38");
+const NEBULA_LEFT = hexToRgb("#1e3266");
+const NEBULA_RIGHT = hexToRgb("#29224d");
+const HALO_OUTER = hexToRgb("#2fd4e6");
+const HALO_INNER = hexToRgb("#7cf5f0");
 
 // 6-stop hue-shifted jewel palette for the crystal blue planet
 const PLANET_PALETTE: readonly RGB[] = [
@@ -48,6 +52,9 @@ const PLANET_PALETTE: readonly RGB[] = [
   hexToRgb("#f2ffff"), // specular highlight
 ];
 
+const PLANET_PALETTE_MAX = PLANET_PALETTE.length - 1;
+const RIM_HIGHLIGHT = PLANET_PALETTE[5];
+
 const STAR_PALETTE: readonly RGB[] = [
   MOCHA_RGB.text,
   MOCHA_RGB.amber,
@@ -55,15 +62,6 @@ const STAR_PALETTE: readonly RGB[] = [
   MOCHA_RGB.cyan,
   MOCHA_RGB.lavender,
 ];
-
-function sampleCrystalRamp(val: number, px: number, py: number): RGB {
-  const scaled = clamp(val, 0, 0.999) * (PLANET_PALETTE.length - 1);
-  const idx = Math.floor(scaled);
-  const frac = scaled - idx;
-  const dithered = frac > bayer4(px, py) * 0.65 + 0.16 ? 1 : 0;
-  const smoothFrac = frac * 0.65 + dithered * 0.35;
-  return lerpRgb(PLANET_PALETTE[idx], PLANET_PALETTE[Math.min(PLANET_PALETTE.length - 1, idx + 1)], smoothFrac);
-}
 
 export class PlanetScene implements SceneAdapter {
   private stars: PixelStar[] = [];
@@ -75,6 +73,12 @@ export class PlanetScene implements SceneAdapter {
   private sparkCooldown = 0.16;
   private lastBurstNonce = 0;
   private burstHandled = false;
+
+  // Cached static night sky + nebula + planet atmosphere halo backdrop
+  private cachedBackdrop = new Float32Array(0);
+  private cachedCols = -1;
+  private cachedRows = -1;
+  private cachedPulse = -1;
 
   constructor() {
     for (let i = 0; i < 115; i++) {
@@ -99,7 +103,7 @@ export class PlanetScene implements SceneAdapter {
 
     // Seed one graceful diagonal shooting star immediately for instant richness
     this.shootingStars.push({
-      xPx: 0.72, // stored normalized until first update converts, or use normalized coords!
+      xPx: 0.72,
       yPx: 0.16,
       vx: -0.26,
       vy: 0.11,
@@ -179,7 +183,9 @@ export class PlanetScene implements SceneAdapter {
       st.xPx += st.vx * dt * motion;
       st.yPx += st.vy * dt * motion;
       if (st.life >= st.maxLife || st.xPx < -0.2 || st.xPx > 1.2 || st.yPx > 0.85) {
-        this.shootingStars.splice(i, 1);
+        const last = this.shootingStars.length - 1;
+        if (i !== last) this.shootingStars[i] = this.shootingStars[last];
+        this.shootingStars.pop();
       }
     }
 
@@ -210,22 +216,39 @@ export class PlanetScene implements SceneAdapter {
     const { pRows, radius, cx, cy } = this.getPlanetGeometry(cols, rows);
     const pulse = ctx.isRunning ? 1.06 : ctx.isPaused ? 0.8 : 0.94;
 
-    // 1. Deep velvet night-sky vertical pixel gradient
-    surface.fillPixelGradientY(SKY_TOP, SKY_BOT);
-    surface.addPixelGlow(cols * 0.22, pRows * 0.26, cols * 0.34, pRows * 0.32, hexToRgb("#1e3266"), 0.18 * pulse);
-    surface.addPixelGlow(cols * 0.8, pRows * 0.22, cols * 0.3, pRows * 0.28, hexToRgb("#29224d"), 0.14 * pulse);
+    // 1 & 2. Cached deep velvet night-sky gradient + deep-space nebula glows + planet atmosphere halo
+    if (
+      this.cachedCols !== cols ||
+      this.cachedRows !== rows ||
+      this.cachedPulse !== pulse ||
+      this.cachedBackdrop.length !== surface.pixelRgb.length
+    ) {
+      surface.fillPixelGradientY(SKY_TOP, SKY_BOT);
+      surface.addPixelGlow(cols * 0.22, pRows * 0.26, cols * 0.34, pRows * 0.32, NEBULA_LEFT, 0.18 * pulse);
+      surface.addPixelGlow(cols * 0.8, pRows * 0.22, cols * 0.3, pRows * 0.28, NEBULA_RIGHT, 0.14 * pulse);
+      surface.addPixelGlow(cx, cy, radius * 1.56, radius * 1.56, HALO_OUTER, 0.24 * pulse);
+      surface.addPixelGlow(cx, cy, radius * 1.24, radius * 1.24, HALO_INNER, 0.22 * pulse);
 
-    // 2. Smooth aqua-mint crystal atmosphere halo behind the planet
-    surface.addPixelGlow(cx, cy, radius * 1.56, radius * 1.56, hexToRgb("#2fd4e6"), 0.24 * pulse);
-    surface.addPixelGlow(cx, cy, radius * 1.24, radius * 1.24, hexToRgb("#7cf5f0"), 0.22 * pulse);
+      if (this.cachedBackdrop.length !== surface.pixelRgb.length) {
+        this.cachedBackdrop = new Float32Array(surface.pixelRgb.length);
+      }
+      this.cachedBackdrop.set(surface.pixelRgb);
+      this.cachedCols = cols;
+      this.cachedRows = rows;
+      this.cachedPulse = pulse;
+    } else {
+      surface.pixelRgb.set(this.cachedBackdrop);
+      surface.pixelAlpha.fill(1);
+    }
 
     // 3. Pure pixel starfield (1x1 stars + crisp 4-point pixel cross glints)
+    const invStarR = 1 / (radius * 1.04);
     for (let i = 0; i < this.stars.length; i++) {
       const s = this.stars[i];
       const px = s.nx * cols;
       const py = s.ny * pRows;
-      const dnx = (px - cx) / (radius * 1.04);
-      const dny = (py - cy) / (radius * 1.04);
+      const dnx = (px - cx) * invStarR;
+      const dny = (py - cy) * invStarR;
       if (dnx * dnx + dny * dny <= 1.0) continue;
 
       const tw = 0.38 + 0.62 * Math.sin(this.simTime * s.speed + s.phase);
@@ -241,18 +264,20 @@ export class PlanetScene implements SceneAdapter {
     }
 
     // 4. 100% pixel-aligned diagonal shooting stars (drawPixelLine streak + 1px bright head)
-    for (const st of this.shootingStars) {
+    for (let i = 0; i < this.shootingStars.length; i++) {
+      const st = this.shootingStars[i];
       const ageT = st.life / st.maxLife;
       const fade = Math.sin(clamp(ageT, 0, 1) * Math.PI);
       if (fade <= 0.04) continue;
 
       const hx = st.xPx * cols;
       const hy = st.yPx * pRows;
-      const speedNorm = Math.hypot(st.vx * cols, st.vy * pRows) || 1;
-      const dirX = (st.vx * cols) / speedNorm;
-      const dirY = (st.vy * pRows) / speedNorm;
-      const tx = hx - dirX * st.length;
-      const ty = hy - dirY * st.length;
+      const vxScaled = st.vx * cols;
+      const vyScaled = st.vy * pRows;
+      const speedNorm = Math.hypot(vxScaled, vyScaled) || 1;
+      const invSpeed = st.length / speedNorm;
+      const tx = hx - vxScaled * invSpeed;
+      const ty = hy - vyScaled * invSpeed;
 
       surface.drawPixelLine(hx, hy, tx, ty, MOCHA_RGB.text, st.color, fade * 0.96, 0);
       const headSoft = fade * 0.36;
@@ -267,35 +292,55 @@ export class PlanetScene implements SceneAdapter {
     const lx = -0.44;
     const ly = -0.56;
     const lz = 0.70;
+    const invRadius = 1 / radius;
+    const rotAngle = this.rotAngle;
+    const rotCos = Math.cos(rotAngle);
+    const rotSin = Math.sin(rotAngle);
+    const cloudTimeX = this.simTime * 0.13;
+    const cloudTimeZ = this.simTime * 0.08;
+    const rimR = RIM_HIGHLIGHT[0];
+    const rimG = RIM_HIGHLIGHT[1];
+    const rimB = RIM_HIGHLIGHT[2];
+    const pixelRgb = surface.pixelRgb;
+
     const minX = Math.max(0, Math.floor(cx - radius - 1));
     const maxX = Math.min(cols - 1, Math.ceil(cx + radius + 1));
     const minY = Math.max(0, Math.floor(cy - radius - 1));
     const maxY = pRows - 1;
 
     for (let py = minY; py <= maxY; py++) {
-      const ny = (py - cy) / radius;
+      const ny = (py - cy) * invRadius;
       const ny2 = ny * ny;
-      if (ny2 > 1.03) continue;
+      if (ny2 > 1.0) continue;
+
+      const latScaled = Math.asin(ny < -1 ? -1 : ny > 1 ? 1 : ny) * 3.8;
+      const nyLy = ny * ly;
+      const nySpec = -ny * 0.46;
+      const syNoise = ny * 2.15;
+      const rowBase = (py >> 1) * cols;
+      const half = py & 1;
 
       for (let px = minX; px <= maxX; px++) {
-        const nx = (px - cx) / radius;
+        const nx = (px - cx) * invRadius;
         const d2 = nx * nx + ny2;
         if (d2 > 1.0) continue;
 
-        const nz = Math.sqrt(Math.max(0, 1 - d2));
-        const diffuse = Math.max(0, nx * lx + ny * ly + nz * lz);
+        const nz = Math.sqrt(1 - d2);
+        let diffuse = nx * lx + nyLy + nz * lz;
+        if (diffuse < 0) diffuse = 0;
         const fresnel = Math.pow(1 - nz, 2.15);
 
-        // 3D spherical rotation for crystalline continents & swirling aqua clouds
-        const lat = Math.asin(clamp(ny, -1, 1));
-        const lon = Math.atan2(nx, nz) + this.rotAngle;
-        const sx = Math.cos(lat) * Math.cos(lon);
-        const sy = Math.sin(lat);
-        const sz = Math.cos(lat) * Math.sin(lon);
+        // 3D spherical rotation via algebraic identity:
+        // cos(lat)*cos(atan2(nx,nz)+rot) = nz*cos(rot) - nx*sin(rot)
+        // cos(lat)*sin(atan2(nx,nz)+rot) = nx*cos(rot) + nz*sin(rot)
+        const sx = nz * rotCos - nx * rotSin;
+        const sz = nx * rotCos + nz * rotSin;
 
-        const continent = fbmNoise(sx * 2.15 + 2.7, sy * 2.15, sz * 2.15 + 1.4, 3);
-        const clouds = smoothNoise(lon * 1.45 - this.simTime * 0.13, lat * 3.8, this.simTime * 0.08);
-        const spec = Math.pow(Math.max(0, nz * 0.78 - nx * 0.42 - ny * 0.46), 7.5);
+        const continent = fbmNoise(sx * 2.15 + 2.7, syNoise, sz * 2.15 + 1.4, 3);
+        const lon = Math.atan2(nx, nz) + rotAngle;
+        const clouds = smoothNoise(lon * 1.45 - cloudTimeX, latScaled, cloudTimeZ);
+        const specDot = nz * 0.78 - nx * 0.42 + nySpec;
+        const spec = specDot > 0 ? Math.pow(specDot, 7.5) : 0;
 
         let shade = 0.10 + diffuse * 0.46 + fresnel * 0.38 + spec * 0.42;
         if (continent > 0.05) {
@@ -305,17 +350,37 @@ export class PlanetScene implements SceneAdapter {
           shade += (clouds - 0.34) * 0.55;
         }
 
-        // Crisp glowing crystal rim anti-aliasing along the outer 1px perimeter
-        const distFromEdge = 1 - Math.sqrt(d2);
-        const edgeGlow = distFromEdge < 0.07 ? (0.07 - distFromEdge) / 0.07 : 0;
-        shade = clamp(shade + edgeGlow * (0.28 + diffuse * 0.35), 0.02, 0.99);
+        // Crisp glowing crystal rim anti-aliasing along the outer 1px perimeter (sqrt(d2) > 0.93 <=> d2 > 0.8649)
+        const edgeGlow = d2 > 0.8649 ? (0.07 - (1 - Math.sqrt(d2))) / 0.07 : 0;
+        shade += edgeGlow * (0.28 + diffuse * 0.35);
+        if (shade < 0.02) shade = 0.02;
+        else if (shade > 0.99) shade = 0.99;
 
-        let rgb = sampleCrystalRamp(shade, px, py);
+        // Inline zero-allocation Bayer-dithered crystal ramp lookup
+        const scaled = shade * PLANET_PALETTE_MAX;
+        const pIdxStop = scaled | 0;
+        const frac = scaled - pIdxStop;
+        const dithered = frac > bayer4(px, py) * 0.65 + 0.16 ? 1 : 0;
+        const smoothFrac = frac * 0.65 + dithered * 0.35;
+        const c0 = PLANET_PALETTE[pIdxStop];
+        const c1 = PLANET_PALETTE[pIdxStop < PLANET_PALETTE_MAX ? pIdxStop + 1 : PLANET_PALETTE_MAX];
+        let r = c0[0] + (c1[0] - c0[0]) * smoothFrac;
+        let g = c0[1] + (c1[1] - c0[1]) * smoothFrac;
+        let b = c0[2] + (c1[2] - c0[2]) * smoothFrac;
+
         if (edgeGlow > 0.25 && diffuse > 0.2) {
-          rgb = lerpRgb(rgb, PLANET_PALETTE[5], edgeGlow * diffuse * 0.55);
+          const k = edgeGlow * diffuse * 0.55;
+          const rk = k >= 1 ? 1 : k;
+          r += (rimR - r) * rk;
+          g += (rimG - g) * rk;
+          b += (rimB - b) * rk;
         }
 
-        surface.plotPixel(px, py, rgb, 1);
+        // Write directly into surface.pixelRgb (pixelAlpha is already 1 from backdrop)
+        const c3 = ((rowBase + px) * 2 + half) * 3;
+        pixelRgb[c3] = r;
+        pixelRgb[c3 + 1] = g;
+        pixelRgb[c3 + 2] = b;
       }
     }
 

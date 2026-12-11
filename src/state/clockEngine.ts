@@ -18,6 +18,9 @@ import { AtomicJsonStorage, SLOT_COUNT, type StorageAdapter } from "./store.ts";
 
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 const MAX_RECENT_SESSIONS = 20;
+const EMPTY_TICK_RESULT: TickResult = Object.freeze({
+  completedSlots: Object.freeze([]) as unknown as number[],
+});
 
 export interface ClockEngineDeps {
   storage?: StorageAdapter;
@@ -35,17 +38,12 @@ export interface TickResult {
   completedSlots: number[];
 }
 
-function formatLocalDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+function twoDigits(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
 }
 
-function addDays(date: Date, deltaDays: number): Date {
-  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  copy.setDate(copy.getDate() + deltaDays);
-  return copy;
+function formatLocalDate(date: Date): string {
+  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
 }
 
 function codePointWidth(cp: number): number {
@@ -91,11 +89,16 @@ function codePointWidth(cp: number): number {
 /** Exact terminal display cell width accounting for CJK double-width & zero-width code points. */
 export function cellWidth(str: string): number {
   let width = 0;
-  for (const ch of str) {
-    const cp = ch.codePointAt(0);
-    if (cp !== undefined) {
-      width += codePointWidth(cp);
+  const len = str.length;
+  for (let i = 0; i < len; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 0x20 && code < 0x7f) {
+      width += 1;
+      continue;
     }
+    const cp = str.codePointAt(i)!;
+    if (cp > 0xffff) i++;
+    width += codePointWidth(cp);
   }
   return width;
 }
@@ -132,10 +135,10 @@ export function formatClockHMS(totalSeconds: number): string {
   const h = Math.floor(safe / 3600);
   const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
-  const mm = String(m).padStart(2, "0");
-  const ss = String(s).padStart(2, "0");
+  const mm = twoDigits(m);
+  const ss = twoDigits(s);
   if (h > 0) {
-    return `${String(h).padStart(2, "0")}:${mm}:${ss}`;
+    return `${twoDigits(h)}:${mm}:${ss}`;
   }
   return `${mm}:${ss}`;
 }
@@ -162,6 +165,17 @@ export class ClockEngine {
   private readonly data: PersistedData;
   private readonly liveSessions = new Map<number, SessionRecord>();
   public readonly unseenCompletedSlots = new Set<number>();
+
+  // Cached historical session aggregates (invalidated only when session count or calendar day changes)
+  private histSessionsLen = -1;
+  private histTodayStr = "";
+  private histDayTotals = new Map<string, { seconds: number; sessions: number }>();
+  private histEmblemTotals = new Map<EmblemId, number>();
+  private histHourlySeconds = new Float64Array(24);
+  private histTodaySeconds = 0;
+  private histTodaySessions = 0;
+  private histTodayCompletedCount = 0;
+  private histRecentSessions: SessionRecord[] = [];
 
   constructor(deps: ClockEngineDeps = {}) {
     this.storage = deps.storage ?? new AtomicJsonStorage();
@@ -496,16 +510,18 @@ export class ClockEngine {
 
   tick(dtSeconds: number): TickResult {
     if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
-      return { completedSlots: [] };
+      return EMPTY_TICK_RESULT;
     }
 
-    const nowMs = Date.now();
-    const completedSlots: number[] = [];
+    let nowMs = 0;
+    let completedSlots: number[] | null = null;
+    const slots = this.data.slots;
 
     for (let idx = 0; idx < SLOT_COUNT; idx++) {
-      const slot = this.data.slots[idx];
+      const slot = slots[idx];
       if (!slot || slot.status !== "running") continue;
 
+      if (nowMs === 0) nowMs = Date.now();
       const isCountdown = slot.mode === "countdown";
       const remaining = isCountdown ? Math.max(0, slot.targetSeconds - slot.elapsedSeconds) : dtSeconds;
       const delta = isCountdown ? Math.min(dtSeconds, remaining) : dtSeconds;
@@ -523,7 +539,8 @@ export class ClockEngine {
         this.finalizeSession(idx, slot, nowMs);
         slot.status = "completed";
         slot.wasInterrupted = false;
-        completedSlots.push(idx);
+        if (completedSlots === null) completedSlots = [idx];
+        else completedSlots.push(idx);
 
         if (!this.data.preferences.drawerOpen || idx !== this.data.preferences.activeSlot) {
           this.unseenCompletedSlots.add(idx);
@@ -531,120 +548,185 @@ export class ClockEngine {
       }
     }
 
-    if (completedSlots.length > 0) {
+    if (completedSlots !== null) {
       this.audio.play(this.data.preferences.chime);
+      return { completedSlots };
     }
 
-    return { completedSlots };
+    return EMPTY_TICK_RESULT;
   }
 
   persistNow(): number {
     return this.storage.save(this.data);
   }
 
-  getAnalytics(now = new Date()): AnalyticsSummary {
-    const todayStr = formatLocalDate(now);
-    const hourlySeconds = new Array<number>(24).fill(0);
+  private ensureHistoricalCache(todayStr: string): void {
+    const sessions = this.data.sessions;
+    if (this.histSessionsLen === sessions.length && this.histTodayStr === todayStr) {
+      return;
+    }
 
-    const dayTotals = new Map<string, { seconds: number; sessions: number }>();
-    const emblemTotals = new Map<EmblemId, number>();
+    this.histSessionsLen = sessions.length;
+    this.histTodayStr = todayStr;
+    this.histDayTotals.clear();
+    this.histEmblemTotals.clear();
+    this.histHourlySeconds.fill(0);
+    this.histTodaySeconds = 0;
+    this.histTodaySessions = 0;
+    this.histTodayCompletedCount = 0;
 
-    let todaySeconds = 0;
-    let todaySessions = 0;
-    let todayCompletedCount = 0;
+    // Maintain top MAX_RECENT_SESSIONS by endedAt descending in O(N * K) without cloning/sorting all history
+    const recent: SessionRecord[] = [];
 
-    const addEmblemSeconds = (emblem: EmblemId, seconds: number): void => {
-      if (seconds <= 0) return;
-      emblemTotals.set(emblem, (emblemTotals.get(emblem) ?? 0) + seconds);
-    };
+    for (let i = 0; i < sessions.length; i++) {
+      const session = sessions[i];
+      const existingDay = this.histDayTotals.get(session.dateStr);
+      if (existingDay) {
+        existingDay.seconds += session.durationSeconds;
+        existingDay.sessions += 1;
+      } else {
+        this.histDayTotals.set(session.dateStr, { seconds: session.durationSeconds, sessions: 1 });
+      }
 
-    for (const session of this.data.sessions) {
-      const entry = dayTotals.get(session.dateStr) ?? { seconds: 0, sessions: 0 };
-      entry.seconds += session.durationSeconds;
-      entry.sessions += 1;
-      dayTotals.set(session.dateStr, entry);
-
-      addEmblemSeconds(session.emblem, session.durationSeconds);
+      if (session.durationSeconds > 0) {
+        this.histEmblemTotals.set(
+          session.emblem,
+          (this.histEmblemTotals.get(session.emblem) ?? 0) + session.durationSeconds,
+        );
+      }
 
       if (session.dateStr === todayStr) {
-        todaySeconds += session.durationSeconds;
-        todaySessions += 1;
-        if (session.completed) todayCompletedCount += 1;
-        const h = Math.max(0, Math.min(23, session.hour));
-        hourlySeconds[h] += session.durationSeconds;
+        this.histTodaySeconds += session.durationSeconds;
+        this.histTodaySessions += 1;
+        if (session.completed) this.histTodayCompletedCount += 1;
+        const h = session.hour < 0 ? 0 : session.hour > 23 ? 23 : session.hour;
+        this.histHourlySeconds[h] += session.durationSeconds;
+      }
+
+      if (recent.length < MAX_RECENT_SESSIONS || session.endedAt > recent[recent.length - 1].endedAt) {
+        let insertAt = recent.length;
+        while (insertAt > 0 && recent[insertAt - 1].endedAt < session.endedAt) {
+          insertAt--;
+        }
+        recent.splice(insertAt, 0, session);
+        if (recent.length > MAX_RECENT_SESSIONS) {
+          recent.pop();
+        }
       }
     }
 
-    for (const live of this.liveSessions.values()) {
-      if (live.durationSeconds <= 0) continue;
-      const entry = dayTotals.get(live.dateStr) ?? { seconds: 0, sessions: 0 };
-      entry.seconds += live.durationSeconds;
-      dayTotals.set(live.dateStr, entry);
+    this.histRecentSessions = recent;
+  }
 
-      addEmblemSeconds(live.emblem, live.durationSeconds);
+  getAnalytics(now = new Date()): AnalyticsSummary {
+    const todayStr = formatLocalDate(now);
+    this.ensureHistoricalCache(todayStr);
 
-      if (live.dateStr === todayStr) {
-        todaySeconds += live.durationSeconds;
-        const h = Math.max(0, Math.min(23, live.hour));
-        hourlySeconds[h] += live.durationSeconds;
+    const hourlySeconds = Array.from(this.histHourlySeconds);
+    let todaySeconds = this.histTodaySeconds;
+    const todaySessions = this.histTodaySessions;
+    const todayCompletedCount = this.histTodayCompletedCount;
+
+    let liveDayExtra: Map<string, number> | null = null;
+    let liveEmblemExtra: Map<EmblemId, number> | null = null;
+
+    if (this.liveSessions.size > 0) {
+      for (const live of this.liveSessions.values()) {
+        if (live.durationSeconds <= 0) continue;
+        if (liveDayExtra === null) liveDayExtra = new Map<string, number>();
+        liveDayExtra.set(live.dateStr, (liveDayExtra.get(live.dateStr) ?? 0) + live.durationSeconds);
+
+        if (liveEmblemExtra === null) liveEmblemExtra = new Map<EmblemId, number>();
+        liveEmblemExtra.set(live.emblem, (liveEmblemExtra.get(live.emblem) ?? 0) + live.durationSeconds);
+
+        if (live.dateStr === todayStr) {
+          todaySeconds += live.durationSeconds;
+          const h = live.hour < 0 ? 0 : live.hour > 23 ? 23 : live.hour;
+          hourlySeconds[h] += live.durationSeconds;
+        }
       }
     }
 
-    const weeklyDays: DaySummary[] = [];
+    const histDayTotals = this.histDayTotals;
+    const baseYear = now.getFullYear();
+    const baseMonth = now.getMonth();
+    const baseDay = now.getDate();
+    const cursor = new Date(baseYear, baseMonth, baseDay - 6);
+
+    const weeklyDays: DaySummary[] = new Array<DaySummary>(7);
     let weekSeconds = 0;
-    for (let offset = -6; offset <= 0; offset++) {
-      const d = addDays(now, offset);
-      const dateStr = formatLocalDate(d);
-      const agg = dayTotals.get(dateStr) ?? { seconds: 0, sessions: 0 };
-      weekSeconds += agg.seconds;
-      weeklyDays.push({
+    for (let i = 0; i < 7; i++) {
+      const dateStr = formatLocalDate(cursor);
+      const hist = histDayTotals.get(dateStr);
+      const extra = liveDayExtra !== null ? (liveDayExtra.get(dateStr) ?? 0) : 0;
+      const seconds = (hist?.seconds ?? 0) + extra;
+      const sessions = hist?.sessions ?? 0;
+      weekSeconds += seconds;
+      weeklyDays[i] = {
         dateStr,
-        weekday: WEEKDAY_LABELS[d.getDay()],
-        seconds: agg.seconds,
-        sessions: agg.sessions,
-      });
+        weekday: WEEKDAY_LABELS[cursor.getDay()],
+        seconds,
+        sessions,
+      };
+      cursor.setDate(cursor.getDate() + 1);
     }
 
     let prevWeekSeconds = 0;
-    for (let offset = -13; offset <= -7; offset++) {
-      const d = addDays(now, offset);
-      const agg = dayTotals.get(formatLocalDate(d));
-      if (agg) prevWeekSeconds += agg.seconds;
+    cursor.setFullYear(baseYear, baseMonth, baseDay - 13);
+    for (let i = 0; i < 7; i++) {
+      const dateStr = formatLocalDate(cursor);
+      const hist = histDayTotals.get(dateStr);
+      const extra = liveDayExtra !== null ? (liveDayExtra.get(dateStr) ?? 0) : 0;
+      prevWeekSeconds += (hist?.seconds ?? 0) + extra;
+      cursor.setDate(cursor.getDate() + 1);
     }
 
     let streakDays = 0;
-    const startOffset = todaySeconds > 0 ? 0 : -1;
-    for (let offset = startOffset; ; offset--) {
-      const d = addDays(now, offset);
-      const agg = dayTotals.get(formatLocalDate(d));
-      if (agg && agg.seconds > 0) {
+    cursor.setFullYear(baseYear, baseMonth, todaySeconds > 0 ? baseDay : baseDay - 1);
+    for (;;) {
+      const dateStr = formatLocalDate(cursor);
+      const hist = histDayTotals.get(dateStr);
+      const extra = liveDayExtra !== null ? (liveDayExtra.get(dateStr) ?? 0) : 0;
+      if ((hist?.seconds ?? 0) + extra > 0) {
         streakDays += 1;
+        cursor.setDate(cursor.getDate() - 1);
       } else {
         break;
       }
     }
 
+    // Merge historical and live emblem totals cleanly without mutating cache
     let totalEmblemSeconds = 0;
-    for (const sec of emblemTotals.values()) {
+    const emblemEntries: Array<[EmblemId, number]> = [];
+    for (const [emblem, histSec] of this.histEmblemTotals.entries()) {
+      const extra = liveEmblemExtra !== null ? (liveEmblemExtra.get(emblem) ?? 0) : 0;
+      const sec = histSec + extra;
       totalEmblemSeconds += sec;
+      emblemEntries.push([emblem, sec]);
+    }
+    if (liveEmblemExtra !== null) {
+      for (const [emblem, extra] of liveEmblemExtra.entries()) {
+        if (!this.histEmblemTotals.has(emblem)) {
+          totalEmblemSeconds += extra;
+          emblemEntries.push([emblem, extra]);
+        }
+      }
     }
 
-    const emblems: EmblemSummary[] = Array.from(emblemTotals.entries())
-      .map(([emblem, seconds]) => {
-        const spec = EMBLEMS[emblem] ?? EMBLEMS.lotus;
-        return {
-          emblem,
-          label: spec.label,
-          accent: spec.accent,
-          seconds,
-          ratio: totalEmblemSeconds > 0 ? seconds / totalEmblemSeconds : 0,
-        };
-      })
-      .sort((a, b) => b.seconds - a.seconds);
-
-    const recentSessions = [...this.data.sessions]
-      .sort((a, b) => b.endedAt - a.endedAt)
-      .slice(0, MAX_RECENT_SESSIONS);
+    const invTotalEmblem = totalEmblemSeconds > 0 ? 1 / totalEmblemSeconds : 0;
+    const emblems: EmblemSummary[] = new Array<EmblemSummary>(emblemEntries.length);
+    for (let i = 0; i < emblemEntries.length; i++) {
+      const [emblem, seconds] = emblemEntries[i];
+      const spec = EMBLEMS[emblem] ?? EMBLEMS.lotus;
+      emblems[i] = {
+        emblem,
+        label: spec.label,
+        accent: spec.accent,
+        seconds,
+        ratio: seconds * invTotalEmblem,
+      };
+    }
+    emblems.sort((a, b) => b.seconds - a.seconds);
 
     return {
       todaySeconds,
@@ -657,7 +739,7 @@ export class ClockEngine {
       hourlySeconds,
       weeklyDays,
       emblems,
-      recentSessions,
+      recentSessions: this.histRecentSessions.slice(),
     };
   }
 }
