@@ -94,6 +94,7 @@ async function main(): Promise<void> {
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
     targetFps: 60,
+    maxFps: 60,
   });
 
   const isKittyTerminal = Boolean(

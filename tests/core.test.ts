@@ -162,19 +162,20 @@ try {
   assert.ok(sawBug, "Expected awake cat to encounter fluttering bug");
   assert.ok(maxXSeen > 22, `Expected cat to roam widely across lower floor, got maxX=${maxXSeen}`);
 
-  // 6. Legacy v3 preferences gracefully migrate to v4 defaults
+  // 6. Legacy scene and coat migrate to defaults, and obsolete FPS is ignored
   const legacyPath = path.join(tmpDir, "legacy.json");
   fs.writeFileSync(
     legacyPath,
     JSON.stringify({
       version: 3,
-      preferences: { scene: "sonar_sea", catCoat: "odd_eye", chime: "crystal" },
+      preferences: { scene: "sonar_sea", catCoat: "odd_eye", chime: "crystal", fps: 120 },
     }),
     "utf8",
   );
   const migrated = new AtomicJsonStorage(legacyPath).load();
   assert.equal(migrated.preferences.scene, "planet");
   assert.equal(migrated.preferences.catCoat, "calico");
+  assert.equal(Object.hasOwn(migrated.preferences, "fps"), false);
 
   console.log("ALL TEMPO V4 CORE, AUDIO, PIXEL SCENE & PET TESTS PASSED!");
 } finally {
