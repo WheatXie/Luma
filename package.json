@@ -1,0 +1,22 @@
+{
+  "name": "tempo",
+  "version": "2.0.0",
+  "description": "Tempo — Luminous pixel-art & particle focus clock in the terminal",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun run tests/core.test.ts"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.17"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.12",
+    "bun": "latest",
+    "typescript": "^7.0.2"
+  }
+}
