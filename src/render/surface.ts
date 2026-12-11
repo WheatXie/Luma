@@ -175,6 +175,12 @@ export class HybridSurface {
     this.spriteAlpha.fill(0);
   }
 
+  /** Clears only the foreground sprite overlay so cached scene pixels stay intact between 20 Hz ticks */
+  public clearSprites(): void {
+    this.spriteAlpha.fill(0);
+    this.spriteRgb.fill(0);
+  }
+
   public fillBgGradientY(topRgb: RGB, botRgb: RGB): void {
     const { cols, rows, bgRgb } = this;
     if (cols <= 0 || rows <= 0) return;
@@ -399,7 +405,7 @@ export class HybridSurface {
     this.spriteAlpha[pIdx] = outA;
   }
 
-  /** Additive glow helper for foreground sprite effects (ghost wisps, sakura aura) */
+  /** Additive glow helper for foreground sprite effects (ghost wisps, sakura aura) on the sprite layer */
   public addSpriteGlow(
     cx: number,
     cy: number,
@@ -408,7 +414,55 @@ export class HybridSurface {
     rgb: RGB,
     intensity: number,
   ): void {
-    this.addPixelGlow(cx, cy, rx, ry, rgb, intensity);
+    if (rx <= 0 || ry <= 0 || intensity <= 0 || this.cols <= 0 || this.rows <= 0) return;
+    const pRows = this.rows * 2;
+    const minX = Math.max(0, Math.floor(cx - rx));
+    const maxX = Math.min(this.cols - 1, Math.ceil(cx + rx));
+    const minY = Math.max(0, Math.floor(cy - ry));
+    const maxY = Math.min(pRows - 1, Math.ceil(cy + ry));
+    const invRx = 1 / rx;
+    const invRy = 1 / ry;
+    const { cols, spriteRgb, spriteAlpha } = this;
+    const addR = rgb[0];
+    const addG = rgb[1];
+    const addB = rgb[2];
+
+    for (let py = minY; py <= maxY; py++) {
+      const ny = (py - cy) * invRy;
+      const ny2 = ny * ny;
+      if (ny2 >= 1) continue;
+      const rowBase = (py >> 1) * cols;
+      const half = py & 1;
+      for (let px = minX; px <= maxX; px++) {
+        const nx = (px - cx) * invRx;
+        const d2 = nx * nx + ny2;
+        if (d2 >= 1) continue;
+        const oneMinus = 1 - d2;
+        const w = oneMinus * oneMinus * intensity;
+        if (w <= 0.005) continue;
+        const a = w > 1 ? 1 : w;
+        const pIdx = (rowBase + px) * 2 + half;
+        const dstA = spriteAlpha[pIdx];
+        const c3 = pIdx * 3;
+        if (dstA <= 0) {
+          spriteAlpha[pIdx] = a;
+          spriteRgb[c3] = addR;
+          spriteRgb[c3 + 1] = addG;
+          spriteRgb[c3 + 2] = addB;
+        } else {
+          const inv = 1 - a;
+          const outA = a + dstA * inv;
+          if (outA > 0) {
+            const dstWeight = dstA * inv;
+            const invOutA = 1 / outA;
+            spriteRgb[c3] = (addR * a + spriteRgb[c3] * dstWeight) * invOutA;
+            spriteRgb[c3 + 1] = (addG * a + spriteRgb[c3 + 1] * dstWeight) * invOutA;
+            spriteRgb[c3 + 2] = (addB * a + spriteRgb[c3 + 2] * dstWeight) * invOutA;
+          }
+          spriteAlpha[pIdx] = outA;
+        }
+      }
+    }
   }
 
   /**
@@ -511,15 +565,29 @@ export class HybridSurface {
     const fallbackR = MOCHA_RGB.crust[0];
     const fallbackG = MOCHA_RGB.crust[1];
     const fallbackB = MOCHA_RGB.crust[2];
+    if (cols <= 0 || pRows <= 0) {
+      const totalBytes = imgW * imgH * 4;
+      for (let dst = 0; dst < totalBytes; dst += 4) {
+        outRgba[dst] = fallbackR;
+        outRgba[dst + 1] = fallbackG;
+        outRgba[dst + 2] = fallbackB;
+        outRgba[dst + 3] = 255;
+      }
+      return;
+    }
+
     const baseY = rowStart * 2;
     const scaleY = (cellRows * 2) / imgH;
     const scaleX = cellCols / imgW;
     const rowBytes = imgW * 4;
+    const maxCol = cols - 1;
+    const maxRow = pRows - 1;
 
     let prevSy = -2147483648;
 
     for (let iy = 0; iy < imgH; iy++) {
-      const sy = Math.floor(baseY + (iy + 0.5) * scaleY);
+      const rawSy = Math.floor(baseY + (iy + 0.5) * scaleY);
+      const sy = rawSy < 0 ? 0 : rawSy > maxRow ? maxRow : rawSy;
       const rowDst = iy * rowBytes;
 
       if (iy > 0 && sy === prevSy) {
@@ -527,18 +595,6 @@ export class HybridSurface {
         continue;
       }
       prevSy = sy;
-
-      if (sy < 0 || sy >= pRows) {
-        let dst = rowDst;
-        for (let ix = 0; ix < imgW; ix++) {
-          outRgba[dst] = fallbackR;
-          outRgba[dst + 1] = fallbackG;
-          outRgba[dst + 2] = fallbackB;
-          outRgba[dst + 3] = 255;
-          dst += 4;
-        }
-        continue;
-      }
 
       const rowBase = (sy >> 1) * cols;
       const half = sy & 1;
@@ -549,41 +605,36 @@ export class HybridSurface {
       let dst = rowDst;
 
       for (let ix = 0; ix < imgW; ix++) {
-        const sx = Math.floor(colStart + (ix + 0.5) * scaleX);
+        const rawSx = Math.floor(colStart + (ix + 0.5) * scaleX);
+        const sx = rawSx < 0 ? 0 : rawSx > maxCol ? maxCol : rawSx;
         if (sx !== prevSx) {
           prevSx = sx;
-          if (sx < 0 || sx >= cols) {
-            uR = fallbackR;
-            uG = fallbackG;
-            uB = fallbackB;
+          const idx = rowBase + sx;
+          const pIdx = idx * 2 + half;
+          const pA = pixelAlpha[pIdx];
+          if (pA >= 1) {
+            const p3 = pIdx * 3;
+            const r = pixelRgb[p3];
+            const g = pixelRgb[p3 + 1];
+            const b = pixelRgb[p3 + 2];
+            uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
+            uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
+            uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
           } else {
-            const idx = rowBase + sx;
-            const pIdx = idx * 2 + half;
-            const pA = pixelAlpha[pIdx];
-            if (pA >= 1) {
+            const c3 = idx * 3;
+            let r = bgRgb[c3];
+            let g = bgRgb[c3 + 1];
+            let b = bgRgb[c3 + 2];
+            if (pA > 0) {
               const p3 = pIdx * 3;
-              const r = pixelRgb[p3];
-              const g = pixelRgb[p3 + 1];
-              const b = pixelRgb[p3 + 2];
-              uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
-              uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
-              uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
-            } else {
-              const c3 = idx * 3;
-              let r = bgRgb[c3];
-              let g = bgRgb[c3 + 1];
-              let b = bgRgb[c3 + 2];
-              if (pA > 0) {
-                const p3 = pIdx * 3;
-                const inv = 1 - pA;
-                r = r * inv + pixelRgb[p3] * pA;
-                g = g * inv + pixelRgb[p3 + 1] * pA;
-                b = b * inv + pixelRgb[p3 + 2] * pA;
-              }
-              uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
-              uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
-              uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
+              const inv = 1 - pA;
+              r = r * inv + pixelRgb[p3] * pA;
+              g = g * inv + pixelRgb[p3 + 1] * pA;
+              b = b * inv + pixelRgb[p3 + 2] * pA;
             }
+            uR = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
+            uG = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
+            uB = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
           }
         }
         outRgba[dst] = uR;

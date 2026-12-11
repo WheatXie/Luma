@@ -12,6 +12,11 @@ import { ACCENTS, MOCHA_RGB, Spring, hexToRgb, lerpRgb, toRgba } from "../theme/
 import type { RGB, TimerSlot } from "../types.ts";
 import type { HybridSurface } from "./surface.ts";
 
+export interface CellMetrics {
+  cellPxW: number;
+  cellPxH: number;
+}
+
 export interface DrawerRenderOptions {
   slots: ReadonlyArray<TimerSlot | null>;
   activeSlot: number;
@@ -23,6 +28,7 @@ export interface DrawerRenderOptions {
   topY: number;
   bottomY: number; // exclusive
   kittyGraphics?: boolean;
+  cellMetrics?: CellMetrics;
 }
 
 const MAX_DRAWER_WIDTH = 27;
@@ -86,10 +92,12 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
 }
 
 export class SlotDrawer {
-  private readonly widthSpring = new Spring(0, 1.0, 0.24);
+  private readonly widthSpring = new Spring(0, 1.0, 0.22);
   private initialized = false;
   private tabPool: NativeImagePool | null = null;
   private tabRgba: Uint8Array | null = null;
+  private tabImgW = 0;
+  private tabImgH = 0;
   private cachedTabImg: NativeImage | null = null;
   private lastTabSignature = "";
   private owner?: ResourceContext;
@@ -103,15 +111,26 @@ export class SlotDrawer {
     return Math.round(this.widthSpring.value);
   }
 
-  private ensureTabPool(): { pool: NativeImagePool; rgba: Uint8Array } {
-    if (!this.tabPool || !this.tabRgba) {
+  private ensureTabPool(imgW: number, imgH: number): { pool: NativeImagePool; rgba: Uint8Array } {
+    if (!this.tabPool || !this.tabRgba || this.tabImgW !== imgW || this.tabImgH !== imgH) {
+      if (this.cachedTabImg) {
+        this.cachedTabImg.dispose();
+        this.cachedTabImg = null;
+      }
+      if (this.tabPool) {
+        this.tabPool.dispose();
+        this.tabPool = null;
+      }
+      this.lastTabSignature = "";
+      this.tabImgW = imgW;
+      this.tabImgH = imgH;
       this.tabPool = new NativeImagePool({
-        width: TAB_IMG_W,
-        height: TAB_IMG_H,
+        width: imgW,
+        height: imgH,
         capacity: 4,
         owner: this.owner,
       });
-      this.tabRgba = new Uint8Array(TAB_IMG_W * TAB_IMG_H * 4);
+      this.tabRgba = new Uint8Array(imgW * imgH * 4);
     }
     return { pool: this.tabPool, rgba: this.tabRgba };
   }
@@ -317,6 +336,24 @@ export class SlotDrawer {
       return;
     }
 
+    const cm = opts.cellMetrics;
+    const hasMetrics = Boolean(cm && cm.cellPxW > 0 && cm.cellPxH > 0);
+    const pixelWidth = hasMetrics ? Math.max(1, Math.round(TAB_CELL_COLS * cm!.cellPxW)) : 0;
+    const pixelHeight = hasMetrics ? Math.max(1, Math.round(TAB_CELL_ROWS * cm!.cellPxH)) : 0;
+
+    // Match pool aspect ratio exactly to (TAB_CELL_COLS * cellPxW) x (TAB_CELL_ROWS * cellPxH)
+    // so Kitty fills the cell box edge-to-edge with zero 1px dark letterbox seam
+    let imgW = TAB_IMG_W;
+    let imgH = TAB_IMG_H;
+    if (pixelWidth > 0 && pixelHeight > 0) {
+      let scale = pixelWidth < 28 ? 2 : 1;
+      if (pixelWidth * scale > 128 || pixelHeight * scale > 512) {
+        scale = Math.min(128 / pixelWidth, 512 / pixelHeight);
+      }
+      imgW = Math.max(8, Math.round(pixelWidth * scale));
+      imgH = Math.max(32, Math.round(pixelHeight * scale));
+    }
+
     const unseenCount = opts.unseenCompleted.size;
     const unseenIds = unseenCount > 0 ? Array.from(opts.unseenCompleted).sort((a, b) => a - b).join(",") : "";
     let slotsSig = "";
@@ -332,7 +369,7 @@ export class SlotDrawer {
       `${bgTop[0] >> 4},${bgTop[1] >> 4},${bgTop[2] >> 4}|` +
       `${bgMid[0] >> 4},${bgMid[1] >> 4},${bgMid[2] >> 4}|` +
       `${bgBot[0] >> 4},${bgBot[1] >> 4},${bgBot[2] >> 4}`;
-    const tabSignature = `${startRow}|${opts.activeSlot}|${unseenIds}|${slotsSig}|${orbPhase}|${sceneSampleHash}`;
+    const tabSignature = `${startRow}|${imgW}x${imgH}|${pixelWidth}x${pixelHeight}|${opts.activeSlot}|${unseenIds}|${slotsSig}|${orbPhase}|${sceneSampleHash}`;
 
     // Reuse cached Kitty image directly with zero RGBA re-upload whenever pull-tab state is unchanged
     if (tabSignature === this.lastTabSignature && this.cachedTabImg) {
@@ -342,42 +379,48 @@ export class SlotDrawer {
         startRow,
         TAB_CELL_COLS,
         TAB_CELL_ROWS,
+        pixelWidth,
+        pixelHeight,
         0,
         0,
-        0,
-        0,
-        TAB_IMG_W,
-        TAB_IMG_H,
+        imgW,
+        imgH,
         "kitty",
       );
       return;
     }
 
-    const { pool, rgba } = this.ensureTabPool();
+    const { pool, rgba } = this.ensureTabPool(imgW, imgH);
     // Sample exact live scene background across the 2x7 cells so curved edges anti-alias seamlessly
-    surface.samplePixelRgba(0, startRow, TAB_CELL_COLS, TAB_CELL_ROWS, rgba, TAB_IMG_W, TAB_IMG_H);
+    surface.samplePixelRgba(0, startRow, TAB_CELL_COLS, TAB_CELL_ROWS, rgba, imgW, imgH);
 
-    const pillW = 26;
-    const pillYOff = 6;
-    const pillH = TAB_IMG_H - 12;
-    const radius = 12;
+    const unit = imgW / TAB_IMG_W;
+    const aaFeather = Math.max(1.0, unit);
+    const pillW = Math.max(8, Math.round(imgW * (26 / 36)));
+    const pillYOff = Math.max(2, Math.round(6 * unit));
+    const pillH = Math.max(16, imgH - pillYOff * 2);
+    const radius = Math.min(pillW * 0.48, pillH * 0.22, 12 * unit);
+    const shadowRange = Math.max(2.0, 7.0 * unit);
+    const rimOuter = 1.8 * unit;
+    const rimMid = 0.7 * unit;
+    const rimHalf = Math.max(0.5, 1.1 * unit);
     const glassBase = hexToRgb("#1d2033");
     const glassRim = hexToRgb("#8aa2d8");
 
     // 1. SDF Frosted Glass Pill (0.96 opaque interior prevents background star/planet bleed!)
-    for (let iy = 0; iy < TAB_IMG_H; iy++) {
+    for (let iy = 0; iy < imgH; iy++) {
       const py = iy - pillYOff;
-      for (let ix = 0; ix < TAB_IMG_W; ix++) {
+      for (let ix = 0; ix < imgW; ix++) {
         const dist = sdLeftPill(ix, py, pillW, pillH, radius);
-        const idx = (iy * TAB_IMG_W + ix) * 4;
+        const idx = (iy * imgW + ix) * 4;
         const bgR = rgba[idx];
         const bgG = rgba[idx + 1];
         const bgB = rgba[idx + 2];
 
         if (dist > 0) {
           // Soft translucent outer shadow
-          if (dist < 7.0) {
-            const sh = Math.pow(1 - dist / 7.0, 2) * 0.4;
+          if (dist < shadowRange) {
+            const sh = Math.pow(1 - dist / shadowRange, 2) * 0.4;
             rgba[idx] = (bgR * (1 - sh) + 8 * sh) | 0;
             rgba[idx + 1] = (bgG * (1 - sh) + 9 * sh) | 0;
             rgba[idx + 2] = (bgB * (1 - sh) + 18 * sh) | 0;
@@ -386,15 +429,15 @@ export class SlotDrawer {
         }
 
         // Anti-aliased pill fill + delicate glass border along edge
-        const fillCov = dist < -1.0 ? 1.0 : Math.min(1, -dist);
+        const fillCov = dist < -aaFeather ? 1.0 : Math.min(1, -dist / aaFeather);
         const bgAlpha = 0.96 * fillCov;
         let r = bgR * (1 - bgAlpha) + glassBase[0] * bgAlpha;
         let g = bgG * (1 - bgAlpha) + glassBase[1] * bgAlpha;
         let b = bgB * (1 - bgAlpha) + glassBase[2] * bgAlpha;
 
-        // Soft 1.2px rim highlight along the curved outer boundary
-        if (dist > -1.8) {
-          const rimA = Math.max(0, 1 - Math.abs(dist + 0.7) / 1.1) * 0.38;
+        // Soft rim highlight along the curved outer boundary
+        if (dist > -rimOuter) {
+          const rimA = Math.max(0, 1 - Math.abs(dist + rimMid) / rimHalf) * 0.38;
           r = r * (1 - rimA) + glassRim[0] * rimA;
           g = g * (1 - rimA) + glassRim[1] * rimA;
           b = b * (1 - rimA) + glassRim[2] * rimA;
@@ -407,19 +450,25 @@ export class SlotDrawer {
     }
 
     // 2. Smooth Anti-Aliased Vector Chevron (`›`) near upper pill
-    const chevCx = 12.5;
-    const chevCy = unseenCount > 0 ? 30.0 : 34.0;
+    const spineX = pillW * 0.48;
+    const chevCy = pillYOff + (unseenCount > 0 ? 0.115 : 0.132) * pillH;
     const chevCol = unseenCount > 0 ? MOCHA_RGB.mint : MOCHA_RGB.sky;
-    for (let iy = Math.floor(chevCy - 9); iy <= Math.ceil(chevCy + 9); iy++) {
-      if (iy < 0 || iy >= TAB_IMG_H) continue;
-      for (let ix = Math.floor(chevCx - 8); ix <= Math.ceil(chevCx + 8); ix++) {
-        if (ix < 0 || ix >= TAB_IMG_W) continue;
-        const dTop = distToSegment(ix, iy, chevCx - 3.5, chevCy - 5.0, chevCx + 2.5, chevCy);
-        const dBot = distToSegment(ix, iy, chevCx + 2.5, chevCy, chevCx - 3.5, chevCy + 5.0);
+    const chevHalfW = 3.5 * unit;
+    const chevTipX = 2.5 * unit;
+    const chevHalfH = 5.0 * unit;
+    const chevStroke = 1.85 * unit;
+    const chevPadY = Math.ceil(chevHalfH + chevStroke + 2);
+    const chevPadX = Math.ceil(chevHalfW + chevStroke + 2);
+    for (let iy = Math.floor(chevCy - chevPadY); iy <= Math.ceil(chevCy + chevPadY); iy++) {
+      if (iy < 0 || iy >= imgH) continue;
+      for (let ix = Math.floor(spineX - chevPadX); ix <= Math.ceil(spineX + chevPadX); ix++) {
+        if (ix < 0 || ix >= imgW) continue;
+        const dTop = distToSegment(ix, iy, spineX - chevHalfW, chevCy - chevHalfH, spineX + chevTipX, chevCy);
+        const dBot = distToSegment(ix, iy, spineX + chevTipX, chevCy, spineX - chevHalfW, chevCy + chevHalfH);
         const d = Math.min(dTop, dBot);
-        if (d < 2.0) {
-          const cov = Math.max(0, Math.min(1, 1.85 - d));
-          const idx = (iy * TAB_IMG_W + ix) * 4;
+        if (d < chevStroke + 0.15 * unit) {
+          const cov = Math.max(0, Math.min(1, (chevStroke - d) / aaFeather));
+          const idx = (iy * imgW + ix) * 4;
           rgba[idx] = (rgba[idx] * (1 - cov) + chevCol[0] * cov) | 0;
           rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + chevCol[1] * cov) | 0;
           rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + chevCol[2] * cov) | 0;
@@ -430,16 +479,22 @@ export class SlotDrawer {
     // 3. Breathing Mint Orb Alert ONLY when any background countdown completed while collapsed
     if (unseenCount > 0) {
       const pulse = 0.5 + 0.5 * Math.sin(opts.time * 4.2);
-      const orbCy = 54;
-      const orbCx = 12.5;
+      const orbCy = pillYOff + 0.23 * pillH;
+      const orbCx = spineX;
+      const orbCore = 3.2 * unit;
+      const orbOuter = 8.5 * unit;
+      const orbSpan = Math.max(0.5, orbOuter - orbCore);
       const orbCol = lerpRgb(MOCHA_RGB.teal, MOCHA_RGB.text, pulse * 0.45);
-      for (let iy = orbCy - 9; iy <= orbCy + 9; iy++) {
-        if (iy < 0 || iy >= TAB_IMG_H) continue;
-        for (let ix = 3; ix <= 22; ix++) {
+      const minOrbY = Math.max(0, Math.floor(orbCy - orbOuter - 1));
+      const maxOrbY = Math.min(imgH - 1, Math.ceil(orbCy + orbOuter + 1));
+      const minOrbX = Math.max(0, Math.floor(orbCx - orbOuter - 1));
+      const maxOrbX = Math.min(imgW - 1, Math.ceil(orbCx + orbOuter + 1));
+      for (let iy = minOrbY; iy <= maxOrbY; iy++) {
+        for (let ix = minOrbX; ix <= maxOrbX; ix++) {
           const d = Math.hypot(ix - orbCx, iy - orbCy);
-          if (d < 8.5) {
-            const cov = d <= 3.2 ? 1 : Math.pow(1 - (d - 3.2) / 5.3, 2) * (0.45 + pulse * 0.45);
-            const idx = (iy * TAB_IMG_W + ix) * 4;
+          if (d < orbOuter) {
+            const cov = d <= orbCore ? 1 : Math.pow(1 - (d - orbCore) / orbSpan, 2) * (0.45 + pulse * 0.45);
+            const idx = (iy * imgW + ix) * 4;
             rgba[idx] = (rgba[idx] * (1 - cov) + orbCol[0] * cov) | 0;
             rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + orbCol[1] * cov) | 0;
             rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + orbCol[2] * cov) | 0;
@@ -448,12 +503,13 @@ export class SlotDrawer {
       }
     }
 
-    // 4. Strictly 6 miniature pastel status pearls along the pill spine (ends neatly at y=177..193)
-    const dotsTop = unseenCount > 0 ? 78 : 62;
-    const dotStep = 23;
+    // 4. Strictly 6 miniature pastel status pearls evenly spaced along the pill spine
+    const dotsTop = pillYOff + (unseenCount > 0 ? 0.34 : 0.27) * pillH;
+    const dotsBot = pillYOff + 0.86 * pillH;
+    const dotStep = (dotsBot - dotsTop) / 5;
     for (let i = 0; i < 6; i++) {
       const dy = dotsTop + i * dotStep;
-      const dx = 12.5;
+      const dx = spineX;
       const slot = opts.slots[i];
 
       let dotR = 2.6;
@@ -480,20 +536,21 @@ export class SlotDrawer {
         }
       }
 
-      const maxR = dotR + (halo > 0 ? 4.2 : 1.0);
+      const scaledDotR = dotR * unit;
+      const maxR = scaledDotR + (halo > 0 ? 4.2 * unit : aaFeather);
       for (let iy = Math.floor(dy - maxR); iy <= Math.ceil(dy + maxR); iy++) {
-        if (iy < 0 || iy >= TAB_IMG_H) continue;
+        if (iy < 0 || iy >= imgH) continue;
         for (let ix = Math.floor(dx - maxR); ix <= Math.ceil(dx + maxR); ix++) {
-          if (ix < 0 || ix >= TAB_IMG_W) continue;
+          if (ix < 0 || ix >= imgW) continue;
           const d = Math.hypot(ix - dx, iy - dy);
           let cov = 0;
-          if (d <= dotR) {
-            cov = d <= dotR - 1.0 ? 1 : Math.max(0, dotR - d);
+          if (d <= scaledDotR) {
+            cov = d <= scaledDotR - aaFeather ? 1 : Math.max(0, (scaledDotR - d) / aaFeather);
           } else if (halo > 0 && d < maxR) {
-            cov = Math.pow(1 - (d - dotR) / (maxR - dotR), 2) * halo;
+            cov = Math.pow(1 - (d - scaledDotR) / (maxR - scaledDotR), 2) * halo;
           }
           if (cov <= 0) continue;
-          const idx = (iy * TAB_IMG_W + ix) * 4;
+          const idx = (iy * imgW + ix) * 4;
           rgba[idx] = (rgba[idx] * (1 - cov) + dotRgb[0] * cov) | 0;
           rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + dotRgb[1] * cov) | 0;
           rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + dotRgb[2] * cov) | 0;
@@ -516,12 +573,12 @@ export class SlotDrawer {
       startRow,
       TAB_CELL_COLS,
       TAB_CELL_ROWS,
+      pixelWidth,
+      pixelHeight,
       0,
       0,
-      0,
-      0,
-      TAB_IMG_W,
-      TAB_IMG_H,
+      imgW,
+      imgH,
       "kitty",
     );
   }

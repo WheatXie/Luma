@@ -35,7 +35,7 @@ import { createSceneMap } from "./render/scenes/index.ts";
 import { HybridSurface } from "./render/surface.ts";
 import { EMBLEM_ORDER, EMBLEMS, UI_ICONS } from "./theme/icons.ts";
 import { MOCHA_RGB, SCENE_ORDER, SCENES, lerpRgb, toRgba } from "./theme/palette.ts";
-import type { CatCoat, TimerSlot } from "./types.ts";
+import type { CatCoat, SceneId, TimerSlot } from "./types.ts";
 
 const CAT_COATS: readonly CatCoat[] = ["calico", "void", "ginger", "ghost", "sakura"];
 const CAT_COAT_NAMES: Record<CatCoat, string> = {
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
 
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
-    targetFps: 24,
+    targetFps: 60,
   });
 
   const isKittyTerminal = Boolean(
@@ -146,6 +146,26 @@ async function main(): Promise<void> {
   let lastAnalyticsAt = 0;
   let dirtyPersist = false;
   let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let isShuttingDown = false;
+
+  // Smart ~20 Hz scene rasterization cache (keeps 60 FPS UI while cutting PTY diff traffic)
+  const SCENE_FRAME_INTERVAL_SEC = 0.045;
+  const CLEAR_BG = toRgba(MOCHA_RGB.crust);
+  let sceneAccum = 0;
+  let lastSceneCols = -1;
+  let lastSceneRows = -1;
+  let lastSceneId: SceneId | null = null;
+  let lastSceneDrawerOpen: boolean | null = null;
+  let lastSceneBurstNonce = -1;
+  let lastSceneRunning: boolean | null = null;
+  let lastScenePaused: boolean | null = null;
+  let lastSceneTimeLen = -1;
+
+  // Per-shortcut anti-repeat guard for Tab / B / K
+  const TOGGLE_COOLDOWN_MS = 85;
+  let lastTabAt = 0;
+  let lastSceneCycleAt = 0;
+  let lastCoatCycleAt = 0;
 
   const toast = (msg: string, sec = 2.4) => {
     toastText = msg;
@@ -209,6 +229,8 @@ async function main(): Promise<void> {
   }, 10_000);
 
   const shutdown = () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
     clearInterval(saveTimer);
     if (persistDebounceTimer) {
       clearTimeout(persistDebounceTimer);
@@ -436,6 +458,11 @@ async function main(): Promise<void> {
     }
 
     if (key.name === "tab") {
+      const now = performance.now();
+      if (key.repeated || key.eventType === "repeat" || now - lastTabAt < TOGGLE_COOLDOWN_MS) {
+        return;
+      }
+      lastTabAt = now;
       const nextOpen = !engine.getPreferences().drawerOpen;
       engine.updatePreferences({ drawerOpen: nextOpen });
       if (nextOpen) {
@@ -535,6 +562,11 @@ async function main(): Promise<void> {
     }
 
     if (key.name === "b") {
+      const now = performance.now();
+      if (key.repeated || key.eventType === "repeat" || now - lastSceneCycleAt < TOGGLE_COOLDOWN_MS) {
+        return;
+      }
+      lastSceneCycleAt = now;
       engine.updatePreferences({ seenHint: true });
       const cur = engine.getPreferences().scene;
       const idx = SCENE_ORDER.indexOf(cur);
@@ -546,6 +578,11 @@ async function main(): Promise<void> {
     }
 
     if (key.name === "k") {
+      const now = performance.now();
+      if (key.repeated || key.eventType === "repeat" || now - lastCoatCycleAt < TOGGLE_COOLDOWN_MS) {
+        return;
+      }
+      lastCoatCycleAt = now;
       const cur = engine.getPreferences().catCoat;
       const idx = CAT_COATS.indexOf(cur);
       const next = CAT_COATS[(idx + 1) % CAT_COATS.length];
@@ -644,24 +681,8 @@ async function main(): Promise<void> {
     if (!anyRunning) idleSeconds += dt;
     else idleSeconds = 0;
 
-    // 2. Render pure pixel scene, apply seamless halo behind clock BEFORE pet so pet stays crisp!
-    surface.resize(cols, rows);
-
+    // 2. Smart ~20 Hz pixel scene rasterization + full 60 FPS UI / pet / spring updates
     const sceneMeta = SCENES[prefs.scene];
-    const sceneRenderer = scenes[prefs.scene];
-    const sceneCtx = {
-      cols,
-      rows,
-      dt,
-      time: elapsedTime,
-      isRunning: Boolean(isRunning),
-      isPaused: Boolean(isPaused),
-      progress: slotProgress(active),
-      burstNonce,
-    };
-    sceneRenderer.update(sceneCtx);
-    sceneRenderer.render(surface, sceneCtx);
-
     const fb: OptimizedBuffer = frameNode.frameBuffer;
     const drawerOffset = prefs.drawerOpen ? 14 : 0;
     const centerX = Math.max(20, Math.floor((cols + drawerOffset) / 2));
@@ -685,8 +706,49 @@ async function main(): Promise<void> {
     const accentA = lerpRgb(sceneMeta.idleA, sceneMeta.runningA, runBlend);
     const accentB = lerpRgb(sceneMeta.idleB, sceneMeta.runningB, runBlend);
 
-    // Soften scene halo gently behind clock + hint while keeping compact cat undimmed
-    surface.softDimRadial(centerX, clockCenterRow + 1, Math.max(18, timeStr.length * 4 + 9), 7, 0.36);
+    sceneAccum += dt;
+    const sceneDirty =
+      cols !== lastSceneCols ||
+      rows !== lastSceneRows ||
+      prefs.scene !== lastSceneId ||
+      prefs.drawerOpen !== lastSceneDrawerOpen ||
+      burstNonce !== lastSceneBurstNonce ||
+      Boolean(isRunning) !== lastSceneRunning ||
+      Boolean(isPaused) !== lastScenePaused ||
+      timeStr.length !== lastSceneTimeLen;
+
+    if (sceneDirty || sceneAccum >= SCENE_FRAME_INTERVAL_SEC) {
+      const sceneDt = Math.min(0.1, Math.max(0.001, sceneAccum));
+      sceneAccum = 0;
+      lastSceneCols = cols;
+      lastSceneRows = rows;
+      lastSceneId = prefs.scene;
+      lastSceneDrawerOpen = prefs.drawerOpen;
+      lastSceneBurstNonce = burstNonce;
+      lastSceneRunning = Boolean(isRunning);
+      lastScenePaused = Boolean(isPaused);
+      lastSceneTimeLen = timeStr.length;
+
+      surface.resize(cols, rows);
+      const sceneRenderer = scenes[prefs.scene];
+      const sceneCtx = {
+        cols,
+        rows,
+        dt: sceneDt,
+        time: elapsedTime,
+        isRunning: Boolean(isRunning),
+        isPaused: Boolean(isPaused),
+        progress: slotProgress(active),
+        burstNonce,
+      };
+      sceneRenderer.update(sceneCtx);
+      sceneRenderer.render(surface, sceneCtx);
+      // Soften scene halo gently behind clock + hint while keeping compact cat undimmed
+      surface.softDimRadial(centerX, clockCenterRow + 1, Math.max(18, timeStr.length * 4 + 9), 7, 0.36);
+    } else {
+      // Preserve cached 20 Hz scene pixel layer; only clear transient foreground sprite layer
+      surface.clearSprites();
+    }
 
     pet.update(dt, {
       isRunning: Boolean(isRunning),
@@ -703,9 +765,11 @@ async function main(): Promise<void> {
       pet.render(surface, Math.max(4, rows - 1));
     }
 
+    // Clear previous frame & reset OpenTUI's internal drawImage list (fixes O(N) Kitty leak)
+    fb.clear(CLEAR_BG);
     surface.flush(fb, 0);
-    fb.fillRect(0, 0, cols, 1, toRgba(MOCHA_RGB.crust));
-    fb.fillRect(0, rows - 1, cols, 1, toRgba(MOCHA_RGB.crust));
+    fb.fillRect(0, 0, cols, 1, CLEAR_BG);
+    fb.fillRect(0, rows - 1, cols, 1, CLEAR_BG);
 
     // 4. Clean 1-line Top Bar (`TEMPO` | `icon 场景  ·  任务  ·  模式` | `● 今日 时长`)
     renderColorFlowBrand(fb, 2, 0, elapsedTime, MOCHA_RGB.crust);
@@ -802,6 +866,12 @@ async function main(): Promise<void> {
       }
     }
 
+    const res = renderer.resolution;
+    const cellMetrics =
+      res && res.width > 0 && res.height > 0 && cols > 0 && rows > 0
+        ? { cellPxW: res.width / cols, cellPxH: res.height / rows }
+        : undefined;
+
     // 6. Retina Glass Pull-Tab / Aligned Rounded 6-Slot Left Drawer
     const drawerW = drawer.render(fb, surface, {
       slots: engine.getSlots(),
@@ -814,13 +884,14 @@ async function main(): Promise<void> {
       topY: 1,
       bottomY: rows - 1,
       kittyGraphics: kittyActive,
+      cellMetrics,
     });
 
     // Render high-res Kitty RGBA cat cleanly when no modal overlays hide it; skip only if overlapping open drawer
     if (kittyActive && kittyPet && overlay === "none") {
       const petState = pet.getRenderState();
       if (drawerW < 4 || petState.x >= drawerW + 3) {
-        kittyPet.render(fb, surface, petState, Math.max(4, rows - 1), 3);
+        kittyPet.render(fb, surface, petState, Math.max(4, rows - 1), 3, cellMetrics);
       }
     }
 

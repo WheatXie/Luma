@@ -1,4 +1,4 @@
-/** Elongated pixel-art cat companion with 5 coats, full-floor roaming, gallop & interactive bug-pounce scene */
+/** Compact-graceful pixel-art cat companion with 5 coats, fluid roaming, rotary gallop & bug-pounce scene */
 
 import type { CatAction, CatCoat, RGB } from "../types.ts";
 import { hexToRgb, lerpRgb } from "../theme/palette.ts";
@@ -117,7 +117,7 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
     closedEye: hexToRgb("#52d8ba"),
     nose: hexToRgb("#6ef7d8"),
     shadow: hexToRgb("#1a524d"),
-    bodyAlpha: 0.92,
+    bodyAlpha: 0.88,
   },
   sakura: {
     outline: hexToRgb("#5c2848"),
@@ -135,9 +135,9 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
 };
 
 /**
- * Elongated 15x9 half-block fallback sprites facing RIGHT (mirrored when facing LEFT).
- * Strictly 1x2 vertical rectangular eyes (`I`), no highlight dot.
- * Every row has exact length 15, every frame has exact height 9.
+ * Balanced 14x10 half-block fallback sprites facing RIGHT (mirrored when facing LEFT).
+ * Compact feline proportions with tall graceful legs and strictly 1x2 vertical rectangular eyes (`I`).
+ * Every row has exact length 14, every frame has exact height 10.
  */
 type SpriteFrame = readonly [
   string,
@@ -149,249 +149,296 @@ type SpriteFrame = readonly [
   string,
   string,
   string,
+  string,
 ];
 
-const SPRITE_W = 15;
-const SPRITE_H = 9;
+const SPRITE_W = 14;
+const SPRITE_H = 10;
 
 const FRAME_SIT_IDLE: SpriteFrame = [
-  ".........O...O.",
-  "........OPOOOQO",
-  ".O......OPFTFFO",
-  "OQ..OOOOOFFIFIO",
-  ".O.OFFPPFFFIFIO",
-  "..OOFFPFFFFHHHO",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  "........O...O.",
+  ".......OPOOOQO",
+  ".......OPFTFFO",
+  ".......OFFIFIO",
+  ".O.....OFFIFIO",
+  "OQ...OOOFFHNHO",
+  ".O..OFFPPFFHHO",
+  "..OOFFPFFOFOFO",
+  "...OFFFFFOHOHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_SIT_BLINK: SpriteFrame = [
-  ".........O...O.",
-  "........OPOOOQO",
-  ".O......OPFTFFO",
-  "OQ..OOOOOFFFFFO",
-  ".O.OFFPPFFFEFEO",
-  "..OOFFPFFFFHHHO",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  "........O...O.",
+  ".......OPOOOQO",
+  ".......OPFTFFO",
+  ".......OFFFFFO",
+  ".O.....OFFEFEO",
+  "OQ...OOOFFHNHO",
+  ".O..OFFPPFFHHO",
+  "..OOFFPFFOFOFO",
+  "...OFFFFFOHOHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_SIT_TAIL_SWISH: SpriteFrame = [
-  ".........O...O.",
-  "..O.....OPOOOQO",
-  ".OQ.....OPFTFFO",
-  "..O.OOOOOFFIFIO",
-  "..OOFFPPFFFIFIO",
-  "...OFFPFFFFHHHO",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  "........O...O.",
+  ".......OPOOOQO",
+  ".......OPFTFFO",
+  "..O....OFFIFIO",
+  ".OQ....OFFIFIO",
+  "..O..OOOFFHNHO",
+  "..OOOFFPPFFHHO",
+  "...OFFPFFOFOFO",
+  "...OFFFFFOHOHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_WALK_0: SpriteFrame = [
-  ".........O...O.",
-  "........OPOOOQO",
-  ".O......OPFTFFO",
-  "OQ..OOOOOFFIFIO",
-  ".O.OFFPPFFFIFIO",
-  "..OOFFPFFFFHHHO",
-  "...OFFFFFFFFFO.",
-  "..OHO..OHO..OHO",
-  "..sOO..OOO..OOs",
+  "..............",
+  "........O...O.",
+  ".O.....OPOOOQO",
+  "OQ.....OPFTFFO",
+  ".O..OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFPFFFHNHO",
+  "..OFO.OFO.OFO.",
+  "..OHO.OHO..OHO",
+  "..sOO.OOO..OOs",
 ];
 
 const FRAME_WALK_1: SpriteFrame = [
-  ".........O...O.",
-  ".O......OPOOOQO",
-  "OQ..OOOOOPFTFFO",
-  ".O.OFFPPFFFIFIO",
-  "..OOFFPFFFFIFIO",
-  "...OFFFFFFFHHHO",
-  "...OHO.OHO.OHO.",
-  "...OOO.....OOO.",
-  "..s...........s",
+  "........O...O.",
+  ".O.....OPOOOQO",
+  "OQ.....OPFTFFO",
+  ".O..OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFPFFFHNHO",
+  "...OFOOFOOFO..",
+  "...OHOOFOOHO..",
+  "...OOOOHOOOO..",
+  "......sOs.....",
 ];
 
 const FRAME_WALK_2: SpriteFrame = [
-  ".........O...O.",
-  "........OPOOOQO",
-  "..O.....OPFTFFO",
-  ".OQ.OOOOOFFIFIO",
-  "..OOFFPPFFFIFIO",
-  "...OFFPFFFFHHHO",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  "..............",
+  "........O...O.",
+  "..O....OPOOOQO",
+  ".OQ....OPFTFFO",
+  "..O.OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFPFFFHNHO",
+  "...OFO.OFO.OFO",
+  "...OHO.OHO.OHO",
+  "...sOO.OOO.OOs",
+];
+
+const FRAME_WALK_3: SpriteFrame = [
+  "........O...O.",
+  "..O....OPOOOQO",
+  ".OQ....OPFTFFO",
+  "..O.OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFPFFFHNHO",
+  "...OFO.OFOOFO.",
+  "...OFO.OHOOFO.",
+  "...OHO.OOOOHO.",
+  "...sOO....OOs.",
 ];
 
 const FRAME_RUN_0: SpriteFrame = [
-  "...............",
-  "........OO..OO.",
-  ".........OPOOQO",
-  "OOO.....OPFTFFO",
-  "QFFOOOOOOFFIFIO",
-  ".OOOFFPPFFFIFIO",
-  "..OOFFFFFFFHHHO",
-  ".OHO.......OHO.",
-  ".sOO.......OOs.",
+  "..............",
+  "........O...O.",
+  ".......OPOOOQO",
+  "OOO....OPFTFFO",
+  "QFFOOOOOFFIFIO",
+  ".OOOFFPPFFIFIO",
+  "..OOFFFFFFHNHO",
+  ".OFO.......OFO",
+  "OHO........OHO",
+  "OOO........OOO",
 ];
 
 const FRAME_RUN_1: SpriteFrame = [
-  "........OO..OO.",
-  ".........OPOOQO",
-  "OOO.....OPFTFFO",
-  "QFFOOOOOOFFIFIO",
-  ".OOOFFPPFFFIFIO",
-  "...OFFFFFFFHHHO",
-  "....OHO.OHO.OHO",
-  "....OOO.OOO.OOO",
-  "...............",
+  "........O...O.",
+  ".......OPOOOQO",
+  "OOO....OPFTFFO",
+  "QFFOOOOOFFIFIO",
+  ".OOOFFPPFFIFIO",
+  "...OFFFFFFHNHO",
+  "....OFO..OFO..",
+  "....OHO..OHO..",
+  "....OOO..OOO..",
+  "..............",
+];
+
+const FRAME_RUN_2: SpriteFrame = [
+  "..............",
+  "........O...O.",
+  ".......OPOOOQO",
+  ".OO....OPFTFFO",
+  "OQF.OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFFFFFHNHO",
+  "...OFO....OFO.",
+  "..OHO.....OHO.",
+  "..OOO.....OOO.",
 ];
 
 const FRAME_GROOM_0: SpriteFrame = [
-  "........O...O..",
-  ".......OPOOOQO.",
-  ".......OPFTFFO.",
-  ".......OFFFFFO.",
-  "....OOOOFFEFEO.",
-  "...OFFPPFFHHOHO",
-  ".OOOFFPFFFHHOFO",
-  "OQOFFFFFHO.OHO.",
-  ".sOOOOOOOO.OOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OPFTFFO.",
+  "......OFFFFFO.",
+  "......OFFEFEO.",
+  "....OOOFFHNHO.",
+  ".OOOFFPPFFHOHO",
+  "OQOOFFPFFOFOFO",
+  ".OOOFFFHOOHOOO",
+  "..sOOOOOOOOO..",
 ];
 
 const FRAME_GROOM_1: SpriteFrame = [
-  "........O...O..",
-  ".......OPOOOQO.",
-  ".......OPFTFFO.",
-  ".......OFFEFOHO",
-  "....OOOOFFEFEOO",
-  "...OFFPPFFHHHO.",
-  ".OOOFFPFFFHHFO.",
-  "OQOFFFFFHO.OHO.",
-  ".sOOOOOOOO.OOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OPFTFFO.",
+  "......OFFFFOHO",
+  "......OFFEFOFO",
+  "....OOOFFHNOO.",
+  ".OOOFFPPFFHHO.",
+  "OQOOFFPFFOFO..",
+  ".OOOFFFHOOHO..",
+  "..sOOOOOOOOO..",
 ];
 
 const FRAME_STRETCH: SpriteFrame = [
-  ".O.............",
-  "QO.............",
-  ".O..OOO..O...O.",
-  ".OOOFFFOOPOOOQO",
-  "..OFFPPFOOFTFFO",
-  "..OFFFFFOFFEFEO",
-  "...OFO.OFFFFHHO",
-  "...OHO..OFFFFHO",
-  "..sOOO...OOOOOs",
+  ".O............",
+  "QO............",
+  ".O..OO........",
+  ".OOOFFO.O...O.",
+  "..OFFPOOPOOOQO",
+  "..OFFFFOPFTFFO",
+  "...OFO.OFFEFEO",
+  "...OFO.OFFHNHO",
+  "...OHO..OFFHHO",
+  "...sOO...OOOOO",
 ];
 
 const FRAME_YAWN: SpriteFrame = [
-  ".........O...O.",
-  "........OPOOOQO",
-  ".O......OPFTFFO",
-  "OQ..OOOOOFFFFFO",
-  ".O.OFFPPFFFEFEO",
-  "..OOFFPFFFFHNHO",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  "........O...O.",
+  ".......OPOOOQO",
+  ".......OPFTFFO",
+  ".......OFFFFFO",
+  ".O.....OFFEFEO",
+  "OQ...OOOFFHNHO",
+  ".O..OFFPPFFHHO",
+  "..OOFFPFFOFOFO",
+  "...OFFFFFOHOHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_SLEEP_A: SpriteFrame = [
-  "...............",
-  "...............",
-  "........O...O..",
-  ".......OPOOOQO.",
-  "...OOOOOPFTFFO.",
-  "..OFFPPFFFEFEO.",
-  ".OOFFPFFFFHHHO.",
-  "OQOFFFFHHO.OHO.",
-  ".sOOOOOOOOOOOs.",
+  "..............",
+  "..............",
+  "..............",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "..OOOOOPFTFFO.",
+  ".OFFPPFFFEFEO.",
+  "OOFFPFFFFHHNHO",
+  "QOFFFFHHO.OHHO",
+  ".sOOOOOOOOOOOs",
 ];
 
 const FRAME_SLEEP_B: SpriteFrame = [
-  "...............",
-  "...............",
-  "...............",
-  "........O...O..",
-  "...OOOOOPOOOQO.",
-  "..OFFPPFFFEFEO.",
-  ".OOFFPFFFFHHHO.",
-  "OQOFFFFHHO.OHO.",
-  ".sOOOOOOOOOOOs.",
+  "..............",
+  "..............",
+  "..............",
+  "..............",
+  ".......O...O..",
+  "..OOOOOPOOOQO.",
+  ".OFFPPFFFEFEO.",
+  "OOFFPFFFFHHNHO",
+  "QOFFFFHHO.OHHO",
+  ".sOOOOOOOOOOOs",
 ];
 
 const FRAME_HAPPY_HOP: SpriteFrame = [
-  ".........O...O.",
-  ".O......OPOOOQO",
-  "OQ..OOOOOPFTFFO",
-  ".O.OFFPPFFFIFIO",
-  "..OOFFPFFFFIFIO",
-  "...OFFFFFFFHHHO",
-  "...OHO.OHO.OHO.",
-  "...OOO.OOO.OOO.",
-  "...............",
+  "........O...O.",
+  ".O.....OPOOOQO",
+  "OQ.....OPFTFFO",
+  ".O..OOOOFFIFIO",
+  "..OOFFPPFFIFIO",
+  "...OFFPFFFHNHO",
+  "...OFO.OFO.OFO",
+  "...OHO.OHO.OHO",
+  "...OOO.OOO.OOO",
+  "..............",
 ];
 
 const FRAME_CROUCH_0: SpriteFrame = [
-  "...............",
-  "...............",
-  ".........O...O.",
-  "........OPOOOQO",
-  "....OOOOOPFTFFO",
-  ".OOOFFPPFFFIFIO",
-  "OQOOFFPFFFFIFIO",
-  ".OOOFFFFFFFHHHO",
-  "..sOOO.OOO.OOOs",
+  "..............",
+  "..............",
+  "..............",
+  "........O...O.",
+  ".......OPOOOQO",
+  "...OOOOOPFTFFO",
+  ".OOFFPPFFFIFIO",
+  "OQOFFPFFFFIFIO",
+  ".OOFFFFFFFHNHO",
+  "..sOOO.OOO.OOs",
 ];
 
 const FRAME_CROUCH_1: SpriteFrame = [
-  "...............",
-  "...............",
-  ".........O...O.",
-  ".O......OPOOOQO",
-  "OQ..OOOOOPFTFFO",
-  ".O.OFFPPFFFIFIO",
-  "..OOFFPFFFFIFIO",
-  "...OFFFFFFFHHHO",
-  "..sOOO.OOO.OOOs",
+  "..............",
+  "..............",
+  "..............",
+  "........O...O.",
+  ".O.....OPOOOQO",
+  "OQ.OOOOOPFTFFO",
+  ".O.FFPPFFFIFIO",
+  "..OFFPFFFFIFIO",
+  "..OFFFFFFFHNHO",
+  "..sOOO.OOO.OOs",
 ];
 
 const FRAME_POUNCE_0: SpriteFrame = [
-  "........O...O..",
-  ".......OPOOOQO.",
-  ".......OPFTFFO.",
-  "....OOOOOFFIFIO",
-  "OOO.OFFPFFFIFIO",
-  "QFFOOFFPFFHHOHO",
-  ".OOOFFFFFHHHOOO",
-  "..OHO.OHO......",
-  "..sOO.OOs......",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OPFTFFO.",
+  "...OOOOOFFIFIO",
+  "OO.OFFPFFFIFIO",
+  "QFOOFFPFFHHNHO",
+  ".OOFFFFFHHHOHO",
+  "..OFO.OFO..OOO",
+  "..OHO.OHO.....",
+  "..sOO.OOs.....",
 ];
 
 const FRAME_POUNCE_1: SpriteFrame = [
-  "........O...O..",
-  ".......OPOOOQO.",
-  "....OOOOOFTFFO.",
-  "OOO.OFFPFFFIFOO",
-  "QFFOOFFPFFFIFHO",
-  ".OOOFFFFFHHHOOO",
-  "..OHO.OHO......",
-  "..OOO.OOO......",
-  "...............",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "...OOOOOFTFFO.",
+  "OO.OFFPFFFIFOO",
+  "QFOOFFPFFHIFHO",
+  ".OOFFFFFHHHOOO",
+  "..OFO.OFO.....",
+  "..OHO.OHO.....",
+  "..OOO.OOO.....",
+  "..............",
 ];
 
 const FRAME_LOOK_UP: SpriteFrame = [
-  "........O...O..",
-  ".......OPOOOQO.",
-  ".O......OFFIFIO",
-  "OQ..OOOOOFFIFIO",
-  ".O.OFFPPFFFHHHO",
-  "..OOFFPFFFFFHO.",
-  "...OFFFFFFFFFO.",
-  "...OHO.OHO.OHO.",
-  "..sOOO.OOO.OOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  ".O.....OFFIFIO",
+  "OQ.....OFFIFIO",
+  ".O...OOOFFHNHO",
+  "..OOOFFPPFFHHO",
+  "...OFFPFFOFOFO",
+  "...OFFFFFOFOFO",
+  "...OFFFFFOHOHO",
+  "...sOOOOOOOOOs",
 ];
 
 type ParticleKind = PetParticleKind;
@@ -443,11 +490,11 @@ export class PixelPet {
   private actionElapsed = 0;
   private time = 0;
   private x = 10;
-  private minX = 5;
+  private minX = 4;
   private maxX = 60;
   private facing: 1 | -1 = 1;
-  private walkSpeed = 3.8;
-  private runSpeed = 10.5;
+  private walkSpeed = 3.4;
+  private runSpeed = 9.2;
 
   private blinkTimer = 3.4;
   private isBlinking = false;
@@ -456,7 +503,7 @@ export class PixelPet {
   private particles: PetParticle[] = [];
 
   private bug: InternalBug | null = null;
-  private bugCooldown = 7.8; // Spawn first bug shortly (~8s) so user sees the charming mini-scene soon
+  private bugCooldown = 7.8;
   private pounceStartledBug = false;
 
   constructor(coat: CatCoat = "calico") {
@@ -483,15 +530,16 @@ export class PixelPet {
       time: this.time,
       isBlinking: this.isBlinking,
       particles: this.particles,
-      bug: this.bug && this.bug.active
-        ? {
-            active: true,
-            x: this.bug.x,
-            yOffset: this.bug.yOffset,
-            wingPhase: this.bug.wingPhase,
-            escaping: this.bug.escaping,
-          }
-        : null,
+      bug:
+        this.bug && this.bug.active
+          ? {
+              active: true,
+              x: this.bug.x,
+              yOffset: this.bug.yOffset,
+              wingPhase: this.bug.wingPhase,
+              escaping: this.bug.escaping,
+            }
+          : null,
     };
   }
 
@@ -516,9 +564,9 @@ export class PixelPet {
     this.particles.push(
       {
         kind: "heart",
-        sx: this.x + (this.facing === 1 ? 8 : 2),
+        sx: this.x + (this.facing === 1 ? 6.5 : 2.0),
         sy: -10,
-        vx: 0.4,
+        vx: 0.35,
         vy: -2.0,
         age: 0,
         ttl: 1.5,
@@ -526,9 +574,9 @@ export class PixelPet {
       },
       {
         kind: "heart",
-        sx: this.x + (this.facing === 1 ? 2 : 8),
+        sx: this.x + (this.facing === 1 ? 2.5 : 6.5),
         sy: -8,
-        vx: -0.4,
+        vx: -0.35,
         vy: -1.7,
         age: 0.15,
         ttl: 1.35,
@@ -562,18 +610,18 @@ export class PixelPet {
     const dir = this.chooseRoamDirection();
 
     if (opts.isRunning) {
-      if (r < 0.30) {
+      if (r < 0.28) {
         this.setAction("sit_idle", 3.0 + Math.random() * 2.4);
-      } else if (r < 0.48) {
+      } else if (r < 0.46) {
         this.setAction("groom_paw", 2.8 + Math.random() * 1.4);
-      } else if (r < 0.74) {
+      } else if (r < 0.73) {
         const dur = Math.min(4.8, 2.2 + Math.random() * 2.4);
         this.setAction(dir === 1 ? "walk_right" : "walk_left", dur);
       } else if (r < 0.90 && roamSpan >= 14) {
         const dur = Math.min(2.6, 1.3 + Math.random() * 1.2);
         this.setAction(dir === 1 ? "run_right" : "run_left", dur);
       } else {
-        this.setAction("stretch", 2.2);
+        this.setAction("stretch", 2.3);
       }
       return;
     }
@@ -589,28 +637,28 @@ export class PixelPet {
       const dur = Math.min(2.4, 1.2 + Math.random() * 1.1);
       this.setAction(dir === 1 ? "run_right" : "run_left", dur);
     } else if (r < 0.93) {
-      this.setAction("stretch", 2.1);
+      this.setAction("stretch", 2.2);
     } else {
-      this.setAction("yawn", 1.8);
+      this.setAction("yawn", 1.9);
     }
   }
 
   private spawnBug(cols: number): void {
-    const catCenter = this.x + 6.5;
+    const catCenter = this.x + 5.0;
     const spaceRight = cols - 6 - catCenter;
     const spaceLeft = catCenter - 6;
     const dir: 1 | -1 = spaceRight >= spaceLeft ? 1 : -1;
-    const spawnDist = 14 + Math.random() * 6;
+    const spawnDist = 12 + Math.random() * 6;
     const startX = Math.max(4, Math.min(cols - 5, catCenter + dir * spawnDist));
-    const baseY = 4.5 + Math.random() * 3.0; // 4.5..7.5 logical px above floor
+    const baseY = 5.0 + Math.random() * 3.0;
 
     this.bug = {
       active: true,
       x: startX,
       yOffset: baseY + 4.5,
       baseYOffset: baseY,
-      vx: -dir * (4.8 + Math.random() * 1.4),
-      vyOffset: -2.6,
+      vx: -dir * (4.6 + Math.random() * 1.4),
+      vyOffset: -2.4,
       wingPhase: Math.random() * Math.PI * 2,
       escaping: false,
       hoverDir: dir,
@@ -648,22 +696,19 @@ export class PixelPet {
       return;
     }
 
-    // Bug cruising into range / hovering low ahead of the cat
-    const catCenter = this.x + 6.5;
+    const catCenter = this.x + 5.0;
     const relX = b.x - catCenter;
     const absDist = Math.abs(relX);
-    const targetHoverDist = 5.4; // Lands cleanly right ahead of cat's nose inside Kitty 13-col canvas!
+    const targetHoverDist = 4.0; // Hovers right ahead of cat's nose inside Kitty 10-col canvas
 
     if (this.action === "crouch_stalk") {
-      // Gently drift closer to sweet hover spot and bob playfully
       const desiredX = catCenter + this.facing * targetHoverDist;
       const dx = desiredX - b.x;
-      b.x += Math.max(-3.6, Math.min(3.6, dx * 1.8)) * safeDt;
+      b.x += Math.max(-3.6, Math.min(3.6, dx * 1.9)) * safeDt;
       b.yOffset = b.baseYOffset + Math.sin(this.time * 4.2 + b.age) * 1.3;
     } else if (this.action === "pounce_bug") {
-      // Hover briefly, then get startled and zip swiftly up and away as paws reach!
       b.yOffset = b.baseYOffset + Math.sin(this.time * 6.0) * 1.1;
-      if (!this.pounceStartledBug && (this.actionElapsed >= 0.24 || absDist < 4.8)) {
+      if (!this.pounceStartledBug && (this.actionElapsed >= 0.25 || absDist < 3.6)) {
         this.pounceStartledBug = true;
         b.escaping = true;
         b.hoverDir = this.facing;
@@ -671,17 +716,15 @@ export class PixelPet {
         b.vyOffset = 19.0;
       }
     } else {
-      // Approach cruise toward the cat's forward zone (4..14 cols ahead)
-      const desiredX = catCenter + b.hoverDir * (targetHoverDist + 1.6);
+      const desiredX = catCenter + b.hoverDir * (targetHoverDist + 1.4);
       const dx = desiredX - b.x;
-      b.x += Math.max(-5.8, Math.min(5.8, dx * 1.3)) * safeDt;
+      b.x += Math.max(-5.6, Math.min(5.6, dx * 1.3)) * safeDt;
       const targetY = b.baseYOffset + Math.sin(this.time * 3.6) * 1.4;
       b.yOffset += (targetY - b.yOffset) * Math.min(1, safeDt * 3.0);
 
-      // Once bug enters range (4..14 cols ahead, low 3..8 logical px), trigger crouch_stalk!
-      if (awake && absDist >= 4 && absDist <= 14 && b.yOffset >= 2.5 && b.yOffset <= 9.5) {
+      if (awake && absDist >= 3.2 && absDist <= 13 && b.yOffset >= 2.5 && b.yOffset <= 10.5) {
         this.facing = relX >= 0 ? 1 : -1;
-        this.setAction("crouch_stalk", 1.4);
+        this.setAction("crouch_stalk", 1.35);
       } else if (b.age > 8.5) {
         b.escaping = true;
         b.vx = b.hoverDir * 8.0;
@@ -695,9 +738,9 @@ export class PixelPet {
     this.time += safeDt;
     this.actionElapsed += safeDt;
 
-    this.minX = 5;
-    const rawMaxX = Math.max(20, Math.floor(opts.cols - 16));
-    this.maxX = opts.cols < 26 ? Math.max(this.minX + 4, opts.cols - 12) : rawMaxX;
+    this.minX = 4;
+    const rawMaxX = Math.max(18, Math.floor(opts.cols - 13));
+    this.maxX = opts.cols < 24 ? Math.max(this.minX + 4, opts.cols - 11) : rawMaxX;
     if (this.x < this.minX) this.x = this.minX;
     if (this.x > this.maxX) this.x = this.maxX;
 
@@ -712,13 +755,13 @@ export class PixelPet {
         }
       }
     } else if (opts.justStarted && this.isSleeping()) {
-      this.setAction("stretch", 1.9);
+      this.setAction("stretch", 2.0);
     }
 
     this.actionTimer -= safeDt;
     if (this.actionTimer <= 0) {
       if (this.action === "crouch_stalk") {
-        this.setAction("pounce_bug", 0.75);
+        this.setAction("pounce_bug", 0.78);
       } else if (this.action === "pounce_bug") {
         if (this.bug && this.bug.active && !this.bug.escaping) {
           this.bug.escaping = true;
@@ -739,7 +782,7 @@ export class PixelPet {
       }
     }
 
-    // Horizontal locomotion
+    // Smooth continuous horizontal locomotion
     if (this.action === "walk_left") {
       this.facing = -1;
       this.x -= this.walkSpeed * safeDt;
@@ -773,17 +816,16 @@ export class PixelPet {
         this.setAction("sit_idle", 2.4 + Math.random() * 1.6);
       }
     } else if (this.action === "pounce_bug") {
-      // Smooth forward lunge during the leap arc (first ~0.46s)
-      if (this.actionElapsed < 0.46) {
-        const lungeProgress = this.actionElapsed / 0.46;
-        const speed = 9.2 * Math.sin(lungeProgress * Math.PI);
+      // Parabolic forward lunge synchronized with vertical leap arc (t in 0.06..0.56s)
+      if (this.actionElapsed >= 0.06 && this.actionElapsed <= 0.56) {
+        const lungeProgress = (this.actionElapsed - 0.06) / 0.5;
+        const speed = 8.8 * Math.sin(lungeProgress * Math.PI);
         this.x += this.facing * speed * safeDt;
         if (this.x < this.minX) this.x = this.minX;
         if (this.x > this.maxX) this.x = this.maxX;
       }
     }
 
-    // Update interactive glowing bug mini-scene
     this.updateBug(safeDt, opts);
 
     // Calm natural eye blinking (~3.5s interval)
@@ -808,10 +850,10 @@ export class PixelPet {
           const onRight = activeCount === 0 ? Math.random() > 0.35 : true;
           this.particles.push({
             kind: "wisp",
-            sx: this.x + (onRight ? 11.2 : 1.2) + (Math.random() - 0.5) * 1.6,
-            sy: -3.5 - Math.random() * 3.5,
-            vx: onRight ? 0.35 : -0.35,
-            vy: -1.4 - Math.random() * 0.7,
+            sx: this.x + (onRight ? 8.2 : 1.6) + (Math.random() - 0.5) * 1.2,
+            sy: -3.5 - Math.random() * 3.2,
+            vx: onRight ? 0.32 : -0.32,
+            vy: -1.35 - Math.random() * 0.65,
             age: 0,
             ttl: 2.4 + Math.random() * 1.0,
             phase: Math.random() * Math.PI * 2,
@@ -820,10 +862,10 @@ export class PixelPet {
         } else if (this.coat === "sakura" && activeCount < 3) {
           this.particles.push({
             kind: "petal",
-            sx: this.x + Math.random() * 13 - 0.5,
-            sy: -9.5 - Math.random() * 3.5,
-            vx: -1.2 - Math.random() * 0.9,
-            vy: 1.4 + Math.random() * 0.8,
+            sx: this.x + 1.0 + Math.random() * 8.5,
+            sy: -9.5 - Math.random() * 3.0,
+            vx: -1.1 - Math.random() * 0.8,
+            vy: 1.35 + Math.random() * 0.75,
             age: 0,
             ttl: 2.5 + Math.random() * 1.0,
             phase: Math.random() * Math.PI * 2,
@@ -840,13 +882,13 @@ export class PixelPet {
       this.zzzTimer -= safeDt;
       if (this.zzzTimer <= 0) {
         if (this.particles.filter((p) => p.kind === "zzz").length < 2) {
-          const headX = this.facing === 1 ? this.x + 9.2 : this.x + 2.4;
+          const headX = this.facing === 1 ? this.x + 7.2 : this.x + 2.2;
           this.particles.push({
             kind: "zzz",
             sx: headX,
             sy: -7.0,
-            vx: this.facing * 0.45,
-            vy: -1.4,
+            vx: this.facing * 0.4,
+            vy: -1.35,
             age: 0,
             ttl: 2.4,
             phase: Math.random() * Math.PI * 2,
@@ -865,13 +907,13 @@ export class PixelPet {
         continue;
       }
       if (p.kind === "wisp") {
-        p.sx += (p.vx + Math.sin(this.time * 2.2 + p.phase) * 0.7) * safeDt;
+        p.sx += (p.vx + Math.sin(this.time * 2.2 + p.phase) * 0.65) * safeDt;
         p.sy += p.vy * safeDt;
       } else if (p.kind === "petal") {
-        p.sx += (p.vx + Math.sin(this.time * 2.8 + p.phase) * 1.0) * safeDt;
+        p.sx += (p.vx + Math.sin(this.time * 2.8 + p.phase) * 0.95) * safeDt;
         p.sy += p.vy * safeDt;
       } else {
-        p.sx += (p.vx + Math.sin(this.time * 1.8 + p.phase) * 0.4) * safeDt;
+        p.sx += (p.vx + Math.sin(this.time * 1.8 + p.phase) * 0.35) * safeDt;
         p.sy += p.vy * safeDt;
       }
     }
@@ -881,38 +923,54 @@ export class PixelPet {
     switch (this.action) {
       case "walk_left":
       case "walk_right": {
-        const phase = Math.floor(this.time * 6.0) % 4;
+        const phase = Math.floor(this.time * 8.0) % 4;
         if (phase === 0) return FRAME_WALK_0;
         if (phase === 1) return FRAME_WALK_1;
         if (phase === 2) return FRAME_WALK_2;
-        return FRAME_WALK_1;
+        return FRAME_WALK_3;
       }
       case "run_left":
-      case "run_right":
-        return Math.floor(this.time * 8.4) % 2 === 0 ? FRAME_RUN_0 : FRAME_RUN_1;
+      case "run_right": {
+        const phase = Math.floor(this.time * 10.5) % 3;
+        if (phase === 0) return FRAME_RUN_0;
+        if (phase === 1) return FRAME_RUN_1;
+        return FRAME_RUN_2;
+      }
       case "groom_paw":
-        return Math.floor(this.time * 2.2) % 2 === 0 ? FRAME_GROOM_0 : FRAME_GROOM_1;
+        return Math.floor(this.time * 3.2) % 2 === 0 ? FRAME_GROOM_0 : FRAME_GROOM_1;
       case "stretch":
         return FRAME_STRETCH;
       case "yawn":
         return FRAME_YAWN;
       case "sleep_curl":
       case "sleep_loaf":
-        return Math.sin(this.time * 0.65 * Math.PI * 2) > 0 ? FRAME_SLEEP_A : FRAME_SLEEP_B;
+        return Math.sin(this.time * 0.6 * Math.PI * 2) > 0 ? FRAME_SLEEP_A : FRAME_SLEEP_B;
       case "happy_hop":
-        return Math.floor(this.time * 4.2) % 2 === 0 ? FRAME_HAPPY_HOP : FRAME_SIT_IDLE;
+        return Math.floor(this.time * 4.5) % 2 === 0 ? FRAME_HAPPY_HOP : FRAME_SIT_IDLE;
       case "crouch_stalk":
-        return Math.floor(this.time * 2.4) % 2 === 0 ? FRAME_CROUCH_0 : FRAME_CROUCH_1;
+        return Math.floor(this.time * 2.6) % 2 === 0 ? FRAME_CROUCH_0 : FRAME_CROUCH_1;
       case "pounce_bug":
-        return this.actionElapsed >= 0.16 && this.actionElapsed <= 0.54 ? FRAME_POUNCE_1 : FRAME_POUNCE_0;
+        return this.actionElapsed >= 0.14 && this.actionElapsed <= 0.52 ? FRAME_POUNCE_1 : FRAME_POUNCE_0;
       case "look_up":
         return FRAME_LOOK_UP;
       case "sit_idle":
       default:
         if (this.isBlinking) return FRAME_SIT_BLINK;
-        if (Math.sin(this.time * 1.2 * Math.PI * 2) > 0.55) return FRAME_SIT_TAIL_SWISH;
+        if (Math.sin(this.time * 1.1 * Math.PI * 2) > 0.52) return FRAME_SIT_TAIL_SWISH;
         return FRAME_SIT_IDLE;
     }
+  }
+
+  private getJumpOffsetSy(): number {
+    if (this.action === "pounce_bug") {
+      if (this.actionElapsed >= 0.06 && this.actionElapsed <= 0.56) {
+        const u = (this.actionElapsed - 0.06) / 0.5;
+        return Math.round(Math.sin(u * Math.PI) * 3);
+      }
+    } else if (this.action === "happy_hop") {
+      return Math.round(Math.abs(Math.sin(this.time * 4.5)) * 2);
+    }
+    return 0;
   }
 
   public render(surface: SpriteSurfaceLike, bottomRow: number): void {
@@ -921,7 +979,7 @@ export class PixelPet {
 
     const floorSy = bottomRow * 2 - 1;
     const startX = Math.round(this.x);
-    const startSy = floorSy - (SPRITE_H - 1);
+    const startSy = floorSy - (SPRITE_H - 1) - this.getJumpOffsetSy();
 
     const ghostPulse = 0.5 + 0.5 * Math.sin(this.time * 2.4);
     const activeOutline = pal.outlinePulse
@@ -932,7 +990,7 @@ export class PixelPet {
       surface.addSpriteGlow(
         startX + SPRITE_W * 0.5,
         startSy + SPRITE_H * 0.5,
-        5.5,
+        5.0,
         3.4,
         activeOutline,
         0.08 + ghostPulse * 0.04,
