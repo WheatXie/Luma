@@ -54,6 +54,7 @@ interface CoatPalette {
   outline: RGB;
   outlinePulse?: RGB;
   fur: RGB;
+  furShadow: RGB;
   highlight: RGB;
   patchA: RGB;
   patchB: RGB;
@@ -69,6 +70,7 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   calico: {
     outline: hexToRgb("#141522"),
     fur: hexToRgb("#f6f7ff"),
+    furShadow: hexToRgb("#c4cce6"),
     highlight: hexToRgb("#ffffff"),
     patchA: hexToRgb("#ff9a52"),
     patchB: hexToRgb("#5d657d"),
@@ -81,7 +83,8 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   },
   void: {
     outline: hexToRgb("#0c0d16"),
-    fur: hexToRgb("#25283a"),
+    fur: hexToRgb("#282c42"),
+    furShadow: hexToRgb("#171926"),
     highlight: hexToRgb("#3d425e"),
     patchA: hexToRgb("#2e3248"),
     patchB: hexToRgb("#1c1f2e"),
@@ -95,6 +98,7 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   ginger: {
     outline: hexToRgb("#21141c"),
     fur: hexToRgb("#ffa956"),
+    furShadow: hexToRgb("#d9772c"),
     highlight: hexToRgb("#fff3df"),
     patchA: hexToRgb("#eb8438"),
     patchB: hexToRgb("#d66b2c"),
@@ -108,7 +112,8 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   ghost: {
     outline: hexToRgb("#3df7c8"),
     outlinePulse: hexToRgb("#96ffea"),
-    fur: hexToRgb("#12313d"),
+    fur: hexToRgb("#133642"),
+    furShadow: hexToRgb("#0a1e26"),
     highlight: hexToRgb("#1e4e5e"),
     patchA: hexToRgb("#184250"),
     patchB: hexToRgb("#0e2630"),
@@ -122,6 +127,7 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   sakura: {
     outline: hexToRgb("#5c2848"),
     fur: hexToRgb("#fff0f6"),
+    furShadow: hexToRgb("#e8b8d0"),
     highlight: hexToRgb("#ffffff"),
     patchA: hexToRgb("#ff92c2"),
     patchB: hexToRgb("#ffb8d8"),
@@ -135,12 +141,11 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
 };
 
 /**
- * Balanced 14x10 half-block fallback sprites facing RIGHT (mirrored when facing LEFT).
- * Compact feline proportions with tall graceful legs and strictly 1x2 vertical rectangular eyes (`I`).
- * Every row has exact length 14, every frame has exact height 10.
+ * Cozy 14x9 short-legged half-block fallback sprites facing RIGHT (mirrored when facing LEFT).
+ * Compact Last-Tick proportions with short solid legs, shaded far legs (`S`), strictly 1x2 vertical eyes (`I`).
+ * Every row has exact length 14, every frame has exact height 9.
  */
 type SpriteFrame = readonly [
-  string,
   string,
   string,
   string,
@@ -153,188 +158,176 @@ type SpriteFrame = readonly [
 ];
 
 const SPRITE_W = 14;
-const SPRITE_H = 10;
+const SPRITE_H = 9;
 
 const FRAME_SIT_IDLE: SpriteFrame = [
-  "........O...O.",
-  ".......OPOOOQO",
-  ".......OPFTFFO",
-  ".......OFFIFIO",
-  ".O.....OFFIFIO",
-  "OQ...OOOFFHNHO",
-  ".O..OFFPPFFHHO",
-  "..OOFFPFFOFOFO",
-  "...OFFFFFOHOHO",
-  "...sOOOOOOOOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OFFIFIO.",
+  "......OFFIFIO.",
+  "..O..OOFFHNHO.",
+  ".OQ.OFFPPFHHO.",
+  "..OOOFFPFFHHO.",
+  "...OFFFFOSOHO.",
+  "...sOOOOOOOOs.",
 ];
 
 const FRAME_SIT_BLINK: SpriteFrame = [
-  "........O...O.",
-  ".......OPOOOQO",
-  ".......OPFTFFO",
-  ".......OFFFFFO",
-  ".O.....OFFEFEO",
-  "OQ...OOOFFHNHO",
-  ".O..OFFPPFFHHO",
-  "..OOFFPFFOFOFO",
-  "...OFFFFFOHOHO",
-  "...sOOOOOOOOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OFFFFFO.",
+  "......OFFEFEO.",
+  "..O..OOFFHNHO.",
+  ".OQ.OFFPPFHHO.",
+  "..OOOFFPFFHHO.",
+  "...OFFFFOSOHO.",
+  "...sOOOOOOOOs.",
 ];
 
 const FRAME_SIT_TAIL_SWISH: SpriteFrame = [
-  "........O...O.",
-  ".......OPOOOQO",
-  ".......OPFTFFO",
-  "..O....OFFIFIO",
-  ".OQ....OFFIFIO",
-  "..O..OOOFFHNHO",
-  "..OOOFFPPFFHHO",
-  "...OFFPFFOFOFO",
-  "...OFFFFFOHOHO",
-  "...sOOOOOOOOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OFFIFIO.",
+  "...O..OFFIFIO.",
+  "..OQ.OOFFHNHO.",
+  "...OOFFPPFHHO.",
+  "...OOFFPFFHHO.",
+  "...OFFFFOSOHO.",
+  "...sOOOOOOOOs.",
 ];
 
+// True diagonal 4-beat dainty walk (S = far legs, F/H = near legs, ZERO 顺拐!)
 const FRAME_WALK_0: SpriteFrame = [
   "..............",
-  "........O...O.",
-  ".O.....OPOOOQO",
-  "OQ.....OPFTFFO",
-  ".O..OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFPFFFHNHO",
-  "..OFO.OFO.OFO.",
-  "..OHO.OHO..OHO",
-  "..sOO.OOO..OOs",
+  ".......O...O..",
+  "..O...OPOOOQO.",
+  ".OQ...OFFIFIO.",
+  "..OOOOOFFIFIO.",
+  "...OFFPPFHNHO.",
+  "...OFFSSSSFFO.",
+  "...OHOOSOOHOO.",
+  "...sOO.OOs....",
 ];
 
 const FRAME_WALK_1: SpriteFrame = [
-  "........O...O.",
-  ".O.....OPOOOQO",
-  "OQ.....OPFTFFO",
-  ".O..OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFPFFFHNHO",
-  "...OFOOFOOFO..",
-  "...OHOOFOOHO..",
-  "...OOOOHOOOO..",
-  "......sOs.....",
+  "..............",
+  ".......O...O..",
+  "...O..OPOOOQO.",
+  "..OQ..OFFIFIO.",
+  "...OOOOFFIFIO.",
+  "...OFFPPFHNHO.",
+  "...OFFSSSSFFO.",
+  "...OHOOSO.OHO.",
+  "...sOOOOO.OOs.",
 ];
 
 const FRAME_WALK_2: SpriteFrame = [
   "..............",
-  "........O...O.",
-  "..O....OPOOOQO",
-  ".OQ....OPFTFFO",
-  "..O.OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFPFFFHNHO",
-  "...OFO.OFO.OFO",
-  "...OHO.OHO.OHO",
-  "...sOO.OOO.OOs",
+  ".......O...O..",
+  "...O..OPOOOQO.",
+  "..OQ..OFFIFIO.",
+  "...OOOOFFIFIO.",
+  "...OFFPPFHNHO.",
+  "...OSSFFSFSSO.",
+  "...OSOOHOOSOO.",
+  "...sOO.OOs....",
 ];
 
 const FRAME_WALK_3: SpriteFrame = [
-  "........O...O.",
-  "..O....OPOOOQO",
-  ".OQ....OPFTFFO",
-  "..O.OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFPFFFHNHO",
-  "...OFO.OFOOFO.",
-  "...OFO.OHOOFO.",
-  "...OHO.OOOOHO.",
-  "...sOO....OOs.",
+  "..............",
+  ".......O...O..",
+  "..O...OPOOOQO.",
+  ".OQ...OFFIFIO.",
+  "..OOOOOFFIFIO.",
+  "...OFFPPFHNHO.",
+  "...OSSFFSFSSO.",
+  "...OSOOHO.OSO.",
+  "...sOOOOO.OOs.",
 ];
 
+// Wide-open athletic gallop (full 14px airborne stretch -> tucked mid-air -> hind push-off)
 const FRAME_RUN_0: SpriteFrame = [
   "..............",
+  "..............",
   "........O...O.",
-  ".......OPOOOQO",
-  "OOO....OPFTFFO",
+  "OO.....OPOOOQO",
   "QFFOOOOOFFIFIO",
   ".OOOFFPPFFIFIO",
-  "..OOFFFFFFHNHO",
-  ".OFO.......OFO",
-  "OHO........OHO",
-  "OOO........OOO",
+  "..OFFSSSSFHNHO",
+  ".OHFOO...OOFHO",
+  ".OOO.......OOO",
 ];
 
 const FRAME_RUN_1: SpriteFrame = [
-  "........O...O.",
-  ".......OPOOOQO",
-  "OOO....OPFTFFO",
-  "QFFOOOOOFFIFIO",
-  ".OOOFFPPFFIFIO",
-  "...OFFFFFFHNHO",
-  "....OFO..OFO..",
-  "....OHO..OHO..",
-  "....OOO..OOO..",
   "..............",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "..OO.OOFFIFIO.",
+  ".OQQOFFPFIFIO.",
+  "..OOOFFPFFNHO.",
+  "....OFFSSSFFO.",
+  ".....OHO.OHO..",
+  ".....OOO.OOO..",
 ];
 
 const FRAME_RUN_2: SpriteFrame = [
   "..............",
   "........O...O.",
   ".......OPOOOQO",
-  ".OO....OPFTFFO",
-  "OQF.OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFFFFFHNHO",
-  "...OFO....OFO.",
-  "..OHO.....OHO.",
-  "..OOO.....OOO.",
+  "OO..OOOOFFIFIO",
+  "QFOOFFPPFFIFIO",
+  ".OOOFFPFFSHNHO",
+  "...OFFSSSSFFHO",
+  "..OHO.OSO..OOO",
+  "..OOO.OOO.....",
 ];
 
 const FRAME_GROOM_0: SpriteFrame = [
-  ".......O...O..",
-  "......OPOOOQO.",
-  "......OPFTFFO.",
-  "......OFFFFFO.",
-  "......OFFEFEO.",
-  "....OOOFFHNHO.",
-  ".OOOFFPPFFHOHO",
-  "OQOOFFPFFOFOFO",
-  ".OOOFFFHOOHOOO",
-  "..sOOOOOOOOO..",
+  "......O...O...",
+  ".....OPOOOQO..",
+  ".....OFFFFFO..",
+  ".....OFFEFEO..",
+  ".O..OOFFHNHO..",
+  "OQ.OFFPPFHHHO.",
+  ".OOOFFPFFHFFO.",
+  "..OFFFFOSOOO..",
+  "..sOOOOOOOs...",
 ];
 
 const FRAME_GROOM_1: SpriteFrame = [
-  ".......O...O..",
-  "......OPOOOQO.",
-  "......OPFTFFO.",
-  "......OFFFFOHO",
-  "......OFFEFOFO",
-  "....OOOFFHNOO.",
-  ".OOOFFPPFFHHO.",
-  "OQOOFFPFFOFO..",
-  ".OOOFFFHOOHO..",
-  "..sOOOOOOOOO..",
+  "......O...O...",
+  ".....OPOOOQO..",
+  ".....OFFFFFO..",
+  ".....OFFEFEOO.",
+  ".O..OOFFHNHOHO",
+  "OQ.OFFPPFHHFFO",
+  ".OOOFFPFFHHO..",
+  "..OFFFFOSO....",
+  "..sOOOOOOOs...",
 ];
 
 const FRAME_STRETCH: SpriteFrame = [
-  ".O............",
-  "QO............",
-  ".O..OO........",
-  ".OOOFFO.O...O.",
-  "..OFFPOOPOOOQO",
-  "..OFFFFOPFTFFO",
-  "...OFO.OFFEFEO",
-  "...OFO.OFFHNHO",
-  "...OHO..OFFHHO",
-  "...sOO...OOOOO",
+  "..O...........",
+  ".OQ...........",
+  "..OO..........",
+  "..OFFO..O...O.",
+  "...OFFOOPOOOQO",
+  "...OFFFFOFEFEO",
+  "...OFOOSOFHNHO",
+  "...OHOOSOFFHHO",
+  "...sOOOO.OOOOO",
 ];
 
 const FRAME_YAWN: SpriteFrame = [
-  "........O...O.",
-  ".......OPOOOQO",
-  ".......OPFTFFO",
-  ".......OFFFFFO",
-  ".O.....OFFEFEO",
-  "OQ...OOOFFHNHO",
-  ".O..OFFPPFFHHO",
-  "..OOFFPFFOFOFO",
-  "...OFFFFFOHOHO",
-  "...sOOOOOOOOOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "......OFFFFFO.",
+  "......OFFEFEO.",
+  "..O..OOFFHNHO.",
+  ".OQ.OFFPPFHHO.",
+  "..OOOFFPFFHHO.",
+  "...OFFFFOSOHO.",
+  "...sOOOOOOOOs.",
 ];
 
 const FRAME_SLEEP_A: SpriteFrame = [
@@ -342,103 +335,95 @@ const FRAME_SLEEP_A: SpriteFrame = [
   "..............",
   "..............",
   ".......O...O..",
-  "......OPOOOQO.",
-  "..OOOOOPFTFFO.",
-  ".OFFPPFFFEFEO.",
-  "OOFFPFFFFHHNHO",
-  "QOFFFFHHO.OHHO",
-  ".sOOOOOOOOOOOs",
+  "...OOOOOPOOOQO",
+  "..OFFPPFOFEFEO",
+  "..OQFFFFOFHNHO",
+  "..OOFFQQSSHHHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_SLEEP_B: SpriteFrame = [
   "..............",
   "..............",
-  "..............",
-  "..............",
-  ".......O...O..",
-  "..OOOOOPOOOQO.",
-  ".OFFPPFFFEFEO.",
-  "OOFFPFFFFHHNHO",
-  "QOFFFFHHO.OHHO",
-  ".sOOOOOOOOOOOs",
+  "....OOO.......",
+  "...OFFPOPOOQO.",
+  "..OFFPPFOFEFEO",
+  "..OFFFFFOFHNHO",
+  "..OQFFFFOFHHHO",
+  "..OOFFQQSSHHHO",
+  "...sOOOOOOOOOs",
 ];
 
 const FRAME_HAPPY_HOP: SpriteFrame = [
-  "........O...O.",
-  ".O.....OPOOOQO",
-  "OQ.....OPFTFFO",
-  ".O..OOOOFFIFIO",
-  "..OOFFPPFFIFIO",
-  "...OFFPFFFHNHO",
-  "...OFO.OFO.OFO",
-  "...OHO.OHO.OHO",
-  "...OOO.OOO.OOO",
+  ".......O...O..",
+  "..O...OPOOOQO.",
+  ".OQ...OFFIFIO.",
+  "..OOOOOFFIFIO.",
+  "...OFFPPFHNHO.",
+  "...OFFSSSSFFO.",
+  "...OHOOSO.OHO.",
+  "...OOOOOO.OOO.",
   "..............",
 ];
 
 const FRAME_CROUCH_0: SpriteFrame = [
   "..............",
   "..............",
-  "..............",
-  "........O...O.",
-  ".......OPOOOQO",
-  "...OOOOOPFTFFO",
-  ".OOFFPPFFFIFIO",
-  "OQOFFPFFFFIFIO",
-  ".OOFFFFFFFHNHO",
-  "..sOOO.OOO.OOs",
+  ".......O...O..",
+  "......OPOOOQO.",
+  "...OOOOFFIFIO.",
+  ".OOFFPPFFIFIO.",
+  "OQOFFPPFFHNHO.",
+  "..OOHOOSOOHOO.",
+  "..sOOOOOOOOOs.",
 ];
 
 const FRAME_CROUCH_1: SpriteFrame = [
   "..............",
-  "..............",
-  "..............",
-  "........O...O.",
-  ".O.....OPOOOQO",
-  "OQ.OOOOOPFTFFO",
-  ".O.FFPPFFFIFIO",
-  "..OFFPFFFFIFIO",
-  "..OFFFFFFFHNHO",
-  "..sOOO.OOO.OOs",
+  "..O...........",
+  ".OQ....O...O..",
+  "..OOOOOPOOOQO.",
+  "...OFFPFFIFIO.",
+  "...OFFPFFIFIO.",
+  "...OFFFFFHNHO.",
+  "...OHOOSOOHOO.",
+  "...sOOOOOOOOs.",
 ];
 
 const FRAME_POUNCE_0: SpriteFrame = [
   ".......O...O..",
   "......OPOOOQO.",
-  "......OPFTFFO.",
-  "...OOOOOFFIFIO",
-  "OO.OFFPFFFIFIO",
-  "QFOOFFPFFHHNHO",
-  ".OOFFFFFHHHOHO",
-  "..OFO.OFO..OOO",
-  "..OHO.OHO.....",
-  "..sOO.OOs.....",
+  "......OFFIFIO.",
+  "..OOOOOFFIFIO.",
+  "OQOFFPPFFHNHOO",
+  ".OOOFFPFFHHFHO",
+  "...OFFSSSSOOO.",
+  "...OHOOSO.....",
+  "...sOOOOO.....",
 ];
 
 const FRAME_POUNCE_1: SpriteFrame = [
   ".......O...O..",
   "......OPOOOQO.",
-  "...OOOOOFTFFO.",
-  "OO.OFFPFFFIFOO",
-  "QFOOFFPFFHIFHO",
-  ".OOFFFFFHHHOOO",
-  "..OFO.OFO.....",
-  "..OHO.OHO.....",
-  "..OOO.OOO.....",
+  "..OOOOOFFIFIO.",
+  "OQOFFPPFFIFIOO",
+  ".OOOFFPFFHNFHO",
+  "...OFFSSSSOOO.",
+  "..OHFO.OSO....",
+  "..OOO..OOO....",
   "..............",
 ];
 
 const FRAME_LOOK_UP: SpriteFrame = [
   ".......O...O..",
   "......OPOOOQO.",
-  ".O.....OFFIFIO",
-  "OQ.....OFFIFIO",
-  ".O...OOOFFHNHO",
-  "..OOOFFPPFFHHO",
-  "...OFFPFFOFOFO",
-  "...OFFFFFOFOFO",
-  "...OFFFFFOHOHO",
-  "...sOOOOOOOOOs",
+  "......OFFIFIO.",
+  "..O...OFFIFIO.",
+  ".OQ..OOFFHNHO.",
+  "..OOOFFPPFHHO.",
+  "...OOFFPFFHHO.",
+  "...OFFFFOSOHO.",
+  "...sOOOOOOOOs.",
 ];
 
 type ParticleKind = PetParticleKind;
@@ -493,8 +478,8 @@ export class PixelPet {
   private minX = 4;
   private maxX = 60;
   private facing: 1 | -1 = 1;
-  private walkSpeed = 3.4;
-  private runSpeed = 9.2;
+  private walkSpeed = 3.2;
+  private runSpeed = 10.6;
 
   private blinkTimer = 3.4;
   private isBlinking = false;
@@ -610,14 +595,14 @@ export class PixelPet {
     const dir = this.chooseRoamDirection();
 
     if (opts.isRunning) {
-      if (r < 0.28) {
-        this.setAction("sit_idle", 3.0 + Math.random() * 2.4);
-      } else if (r < 0.46) {
-        this.setAction("groom_paw", 2.8 + Math.random() * 1.4);
-      } else if (r < 0.73) {
+      if (r < 0.24) {
+        this.setAction("sit_idle", 2.8 + Math.random() * 2.2);
+      } else if (r < 0.38) {
+        this.setAction("groom_paw", 2.6 + Math.random() * 1.4);
+      } else if (r < 0.68) {
         const dur = Math.min(4.8, 2.2 + Math.random() * 2.4);
         this.setAction(dir === 1 ? "walk_right" : "walk_left", dur);
-      } else if (r < 0.90 && roamSpan >= 14) {
+      } else if (r < 0.90 && roamSpan >= 12) {
         const dur = Math.min(2.6, 1.3 + Math.random() * 1.2);
         this.setAction(dir === 1 ? "run_right" : "run_left", dur);
       } else {
@@ -626,17 +611,17 @@ export class PixelPet {
       return;
     }
 
-    if (r < 0.28) {
-      this.setAction("sit_idle", 2.8 + Math.random() * 2.2);
-    } else if (r < 0.46) {
-      this.setAction("groom_paw", 2.6 + Math.random() * 1.4);
-    } else if (r < 0.70) {
+    if (r < 0.24) {
+      this.setAction("sit_idle", 2.6 + Math.random() * 2.0);
+    } else if (r < 0.38) {
+      this.setAction("groom_paw", 2.5 + Math.random() * 1.3);
+    } else if (r < 0.65) {
       const dur = Math.min(4.6, 2.0 + Math.random() * 2.2);
       this.setAction(dir === 1 ? "walk_right" : "walk_left", dur);
-    } else if (r < 0.84 && roamSpan >= 14) {
-      const dur = Math.min(2.4, 1.2 + Math.random() * 1.1);
+    } else if (r < 0.87 && roamSpan >= 12) {
+      const dur = Math.min(2.5, 1.2 + Math.random() * 1.2);
       this.setAction(dir === 1 ? "run_right" : "run_left", dur);
-    } else if (r < 0.93) {
+    } else if (r < 0.94) {
       this.setAction("stretch", 2.2);
     } else {
       this.setAction("yawn", 1.9);
@@ -1012,6 +997,9 @@ export class PixelPet {
           case "O":
             rgb = activeOutline;
             alpha = 1;
+            break;
+          case "S":
+            rgb = pal.furShadow;
             break;
           case "H":
             rgb = pal.highlight;

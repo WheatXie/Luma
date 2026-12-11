@@ -1,15 +1,17 @@
 /** Retina anti-aliased glass pull-tab (Kitty RGBA) & strictly-aligned rounded floating drawer */
 
-import {
-  NativeImagePool,
-  type NativeImage,
-  type OptimizedBuffer,
-  type ResourceContext,
-} from "@opentui/core";
+import type { OptimizedBuffer, ResourceContext } from "@opentui/core";
 import { cellWidth, formatClockHMS, padEndCells } from "../state/clockEngine.ts";
 import { EMBLEMS, UI_ICONS } from "../theme/icons.ts";
 import { ACCENTS, MOCHA_RGB, Spring, hexToRgb, lerpRgb, toRgba } from "../theme/palette.ts";
 import type { RGB, TimerSlot } from "../types.ts";
+import {
+  blendRgbaSrcOver,
+  KITTY_TAB_IMAGE_ID,
+  KITTY_TAB_PLACEMENT_ID,
+  KittyOverlay,
+  type KittyStreamWriter,
+} from "./kittyOverlay.ts";
 import type { HybridSurface } from "./surface.ts";
 
 export interface CellMetrics {
@@ -28,6 +30,7 @@ export interface DrawerRenderOptions {
   topY: number;
   bottomY: number; // exclusive
   kittyGraphics?: boolean;
+  hideKittyTab?: boolean;
   cellMetrics?: CellMetrics;
 }
 
@@ -94,45 +97,41 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
 export class SlotDrawer {
   private readonly widthSpring = new Spring(0, 1.0, 0.22);
   private initialized = false;
-  private tabPool: NativeImagePool | null = null;
+  private readonly tabOverlay: KittyOverlay;
   private tabRgba: Uint8Array | null = null;
   private tabImgW = 0;
   private tabImgH = 0;
-  private cachedTabImg: NativeImage | null = null;
   private lastTabSignature = "";
-  private owner?: ResourceContext;
   private disposed = false;
 
-  constructor(owner?: ResourceContext) {
-    this.owner = owner;
+  constructor(_owner?: ResourceContext, writer?: KittyStreamWriter) {
+    this.tabOverlay = new KittyOverlay({
+      imageId: KITTY_TAB_IMAGE_ID,
+      placementId: KITTY_TAB_PLACEMENT_ID,
+      zIndex: 1,
+      writer,
+    });
+  }
+
+  public hideKittyTab(): void {
+    if (this.tabOverlay.isVisible()) {
+      this.tabOverlay.hide();
+      this.lastTabSignature = "";
+    }
   }
 
   getCurrentWidth(): number {
     return Math.round(this.widthSpring.value);
   }
 
-  private ensureTabPool(imgW: number, imgH: number): { pool: NativeImagePool; rgba: Uint8Array } {
-    if (!this.tabPool || !this.tabRgba || this.tabImgW !== imgW || this.tabImgH !== imgH) {
-      if (this.cachedTabImg) {
-        this.cachedTabImg.dispose();
-        this.cachedTabImg = null;
-      }
-      if (this.tabPool) {
-        this.tabPool.dispose();
-        this.tabPool = null;
-      }
+  private ensureTabBuffer(imgW: number, imgH: number): Uint8Array {
+    if (!this.tabRgba || this.tabImgW !== imgW || this.tabImgH !== imgH) {
       this.lastTabSignature = "";
       this.tabImgW = imgW;
       this.tabImgH = imgH;
-      this.tabPool = new NativeImagePool({
-        width: imgW,
-        height: imgH,
-        capacity: 4,
-        owner: this.owner,
-      });
       this.tabRgba = new Uint8Array(imgW * imgH * 4);
     }
-    return { pool: this.tabPool, rgba: this.tabRgba };
+    return this.tabRgba;
   }
 
   render(buf: OptimizedBuffer, surface: HybridSurface, opts: DrawerRenderOptions): number {
@@ -149,25 +148,29 @@ export class SlotDrawer {
     const availH = Math.max(10, opts.bottomY - opts.topY);
 
     if (curW < 4) {
-      this.renderCollapsedTab(buf, surface, opts, availH);
+      if (opts.hideKittyTab) {
+        this.hideKittyTab();
+      } else {
+        this.renderCollapsedTab(buf, surface, opts, availH);
+      }
       return curW;
     }
 
-    // Snug floating hairline-rounded drawer card hugging all 6 slots tightly (zero bottom void)
+    this.hideKittyTab();
+
+    // Snug floating hairline-rounded drawer card hugging all 6 slots + crisp action footer
     const panelW = Math.min(curW, Math.max(10, buf.width - 6));
-    const cardH = availH >= 22 ? 3 : 2;
-    const innerContentH = 2 + 6 * cardH - (cardH === 3 ? 1 : 0);
+    const cardH = availH >= 24 ? 3 : 2;
+    const showFooter = availH >= 20;
+    const footerRows = showFooter ? 2 : 0; // 1 hairline divider + 1 quiet action hint row
+    const innerContentH = 2 + 6 * cardH - (cardH === 3 ? 1 : 0) + footerRows;
     const panelH = Math.min(availH, innerContentH + 2);
     const centeredTop = Math.max(opts.topY + 1, opts.topY + Math.floor((availH - panelH) / 2));
     const drawerTop = Math.max(opts.topY, Math.min(opts.bottomY - panelH, centeredTop));
+    const listBottomLimit = drawerTop + panelH - 1 - footerRows;
     const panelBgRgba = toRgba(DRAWER_BG);
 
-    // Clear interior cells cleanly before drawing hairline rounded box so scene never bleeds through
-    for (let ry = drawerTop; ry < drawerTop + panelH; ry++) {
-      for (let rx = PANEL_X; rx < PANEL_X + panelW; rx++) {
-        buf.setCell(rx, ry, " ", panelBgRgba, panelBgRgba);
-      }
-    }
+    buf.fillRect(PANEL_X, drawerTop, panelW, panelH, panelBgRgba);
 
     buf.drawBox({
       x: PANEL_X,
@@ -210,14 +213,14 @@ export class SlotDrawer {
 
     for (let i = 0; i < 6; i++) {
       const cardY = listTop + i * cardH;
-      if (cardY >= drawerTop + panelH - 1) break;
+      if (cardY >= listBottomLimit) break;
 
       const slot = opts.slots[i];
       const isActive = i === opts.activeSlot;
       const isCursor = i === opts.drawerCursor;
       const cardBg: RGB = isCursor ? DRAWER_CARD_HI : isActive ? DRAWER_CARD_ACTIVE : DRAWER_BG;
       const cardBgRgba = toRgba(cardBg);
-      const cardFillH = cardY + 1 < drawerTop + panelH - 1 ? 2 : 1;
+      const cardFillH = cardY + 1 < listBottomLimit ? 2 : 1;
 
       buf.fillRect(innerL, cardY, innerW, cardFillH, cardBgRgba);
 
@@ -287,16 +290,25 @@ export class SlotDrawer {
           const timeTxt = getSlotDisplayTime(slot);
           const timeCol = isRunning ? accent.aRgb : isCompleted ? MOCHA_RGB.mint : MOCHA_RGB.muted;
           buf.drawText(timeTxt, textCol, cardY + 1, toRgba(timeCol), cardBgRgba);
-          const modeWord = slot.mode === "flow" ? "心流" : "限时";
+          const modeWord = slot.mode === "flow" ? "心流" : "专注";
           if (statusCol - textCol > 10) {
             buf.drawText(modeWord, statusCol - 3, cardY + 1, toRgba(MOCHA_RGB.muted), cardBgRgba);
           }
         }
       }
 
-      if (cardH === 3 && i < 5 && cardY + 2 < drawerTop + panelH - 1) {
+      if (cardH === 3 && i < 5 && cardY + 2 < listBottomLimit) {
         buf.drawText("─".repeat(innerW), innerL, cardY + 2, toRgba(DRAWER_DIVIDER), panelBgRgba);
       }
+    }
+
+    if (showFooter && innerW >= 20) {
+      const footRuleY = drawerTop + panelH - 3;
+      const footTextY = drawerTop + panelH - 2;
+      buf.drawText("─".repeat(innerW), innerL, footRuleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
+      const footHint = "Enter 编辑 · D/⌫ 删除";
+      const fx = innerL + Math.max(1, Math.floor((innerW - cellWidth(footHint)) / 2));
+      buf.drawText(footHint, fx, footTextY, toRgba(MOCHA_RGB.muted), panelBgRgba);
     }
 
     return panelW;
@@ -362,37 +374,16 @@ export class SlotDrawer {
       slotsSig += s ? `${s.status[0]}${s.accent}${s.emblem};` : "_;";
     }
     const orbPhase = unseenCount > 0 ? Math.floor(opts.time * 6) : 0;
-    const bgTop = surface.getCellBackground(1, startRow);
-    const bgMid = surface.getCellBackground(1, startRow + Math.floor(TAB_CELL_ROWS / 2));
-    const bgBot = surface.getCellBackground(1, startRow + TAB_CELL_ROWS - 1);
-    const sceneSampleHash =
-      `${bgTop[0] >> 4},${bgTop[1] >> 4},${bgTop[2] >> 4}|` +
-      `${bgMid[0] >> 4},${bgMid[1] >> 4},${bgMid[2] >> 4}|` +
-      `${bgBot[0] >> 4},${bgBot[1] >> 4},${bgBot[2] >> 4}`;
-    const tabSignature = `${startRow}|${imgW}x${imgH}|${pixelWidth}x${pixelHeight}|${opts.activeSlot}|${unseenIds}|${slotsSig}|${orbPhase}|${sceneSampleHash}`;
+    const tabSignature = `${buf.width}x${buf.height}|${startRow}|${imgW}x${imgH}|${opts.activeSlot}|${unseenIds}|${slotsSig}|${orbPhase}`;
 
-    // Reuse cached Kitty image directly with zero RGBA re-upload whenever pull-tab state is unchanged
-    if (tabSignature === this.lastTabSignature && this.cachedTabImg) {
-      buf.drawImage(
-        this.cachedTabImg,
-        0,
-        startRow,
-        TAB_CELL_COLS,
-        TAB_CELL_ROWS,
-        pixelWidth,
-        pixelHeight,
-        0,
-        0,
-        imgW,
-        imgH,
-        "kitty",
-      );
+    // Hardware-composited z=1 overlay stays alive automatically over live scenes (0 bytes/sec steady state!)
+    if (tabSignature === this.lastTabSignature && this.tabOverlay.isVisible()) {
       return;
     }
 
-    const { pool, rgba } = this.ensureTabPool(imgW, imgH);
-    // Sample exact live scene background across the 2x7 cells so curved edges anti-alias seamlessly
-    surface.samplePixelRgba(0, startRow, TAB_CELL_COLS, TAB_CELL_ROWS, rgba, imgW, imgH);
+    const rgba = this.ensureTabBuffer(imgW, imgH);
+    // Start 100% transparent (alpha = 0) so curved SDF pill edges & soft shadow blend cleanly over live half-blocks!
+    rgba.fill(0);
 
     const unit = imgW / TAB_IMG_W;
     const aaFeather = Math.max(1.0, unit);
@@ -407,45 +398,39 @@ export class SlotDrawer {
     const glassBase = hexToRgb("#1d2033");
     const glassRim = hexToRgb("#8aa2d8");
 
-    // 1. SDF Frosted Glass Pill (0.96 opaque interior prevents background star/planet bleed!)
+    // 1. SDF Frosted Glass Pill with true hardware-composited alpha & zero edge seam
     for (let iy = 0; iy < imgH; iy++) {
       const py = iy - pillYOff;
+      const edgeY = Math.min(iy, imgH - 1 - iy);
+      const yFade = edgeY < 2 ? edgeY / 2 : 1;
       for (let ix = 0; ix < imgW; ix++) {
         const dist = sdLeftPill(ix, py, pillW, pillH, radius);
         const idx = (iy * imgW + ix) * 4;
-        const bgR = rgba[idx];
-        const bgG = rgba[idx + 1];
-        const bgB = rgba[idx + 2];
 
         if (dist > 0) {
-          // Soft translucent outer shadow
+          // Soft translucent outer shadow fading smoothly to alpha=0 before right/top/bottom borders
           if (dist < shadowRange) {
-            const sh = Math.pow(1 - dist / shadowRange, 2) * 0.4;
-            rgba[idx] = (bgR * (1 - sh) + 8 * sh) | 0;
-            rgba[idx + 1] = (bgG * (1 - sh) + 9 * sh) | 0;
-            rgba[idx + 2] = (bgB * (1 - sh) + 18 * sh) | 0;
+            const edgeX = imgW - 1 - ix;
+            const xFade = edgeX < 2 ? edgeX / 2 : 1;
+            const sh = Math.pow(1 - dist / shadowRange, 2) * 0.42 * xFade * yFade;
+            if (sh > 0.004) {
+              blendRgbaSrcOver(rgba, idx, 8, 9, 18, sh);
+            }
           }
           continue;
         }
 
-        // Anti-aliased pill fill + delicate glass border along edge
+        // Anti-aliased pill fill + delicate glass rim along curved boundary
         const fillCov = dist < -aaFeather ? 1.0 : Math.min(1, -dist / aaFeather);
-        const bgAlpha = 0.96 * fillCov;
-        let r = bgR * (1 - bgAlpha) + glassBase[0] * bgAlpha;
-        let g = bgG * (1 - bgAlpha) + glassBase[1] * bgAlpha;
-        let b = bgB * (1 - bgAlpha) + glassBase[2] * bgAlpha;
+        const bgAlpha = 0.92 * fillCov * yFade;
+        blendRgbaSrcOver(rgba, idx, glassBase[0], glassBase[1], glassBase[2], bgAlpha);
 
-        // Soft rim highlight along the curved outer boundary
         if (dist > -rimOuter) {
-          const rimA = Math.max(0, 1 - Math.abs(dist + rimMid) / rimHalf) * 0.38;
-          r = r * (1 - rimA) + glassRim[0] * rimA;
-          g = g * (1 - rimA) + glassRim[1] * rimA;
-          b = b * (1 - rimA) + glassRim[2] * rimA;
+          const rimA = Math.max(0, 1 - Math.abs(dist + rimMid) / rimHalf) * 0.42 * fillCov * yFade;
+          if (rimA > 0.004) {
+            blendRgbaSrcOver(rgba, idx, glassRim[0], glassRim[1], glassRim[2], rimA);
+          }
         }
-
-        rgba[idx] = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
-        rgba[idx + 1] = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
-        rgba[idx + 2] = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
       }
     }
 
@@ -469,9 +454,7 @@ export class SlotDrawer {
         if (d < chevStroke + 0.15 * unit) {
           const cov = Math.max(0, Math.min(1, (chevStroke - d) / aaFeather));
           const idx = (iy * imgW + ix) * 4;
-          rgba[idx] = (rgba[idx] * (1 - cov) + chevCol[0] * cov) | 0;
-          rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + chevCol[1] * cov) | 0;
-          rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + chevCol[2] * cov) | 0;
+          blendRgbaSrcOver(rgba, idx, chevCol[0], chevCol[1], chevCol[2], cov);
         }
       }
     }
@@ -495,9 +478,7 @@ export class SlotDrawer {
           if (d < orbOuter) {
             const cov = d <= orbCore ? 1 : Math.pow(1 - (d - orbCore) / orbSpan, 2) * (0.45 + pulse * 0.45);
             const idx = (iy * imgW + ix) * 4;
-            rgba[idx] = (rgba[idx] * (1 - cov) + orbCol[0] * cov) | 0;
-            rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + orbCol[1] * cov) | 0;
-            rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + orbCol[2] * cov) | 0;
+            blendRgbaSrcOver(rgba, idx, orbCol[0], orbCol[1], orbCol[2], cov);
           }
         }
       }
@@ -551,49 +532,20 @@ export class SlotDrawer {
           }
           if (cov <= 0) continue;
           const idx = (iy * imgW + ix) * 4;
-          rgba[idx] = (rgba[idx] * (1 - cov) + dotRgb[0] * cov) | 0;
-          rgba[idx + 1] = (rgba[idx + 1] * (1 - cov) + dotRgb[1] * cov) | 0;
-          rgba[idx + 2] = (rgba[idx + 2] * (1 - cov) + dotRgb[2] * cov) | 0;
+          blendRgbaSrcOver(rgba, idx, dotRgb[0], dotRgb[1], dotRgb[2], cov);
         }
       }
     }
 
-    const img = pool.publishRgba(rgba);
-    if (!img) return;
-
-    if (this.cachedTabImg) {
-      this.cachedTabImg.dispose();
-    }
-    this.cachedTabImg = img;
+    this.tabOverlay.placeRgba(0, startRow, TAB_CELL_COLS, TAB_CELL_ROWS, imgW, imgH, rgba);
     this.lastTabSignature = tabSignature;
-
-    buf.drawImage(
-      img,
-      0,
-      startRow,
-      TAB_CELL_COLS,
-      TAB_CELL_ROWS,
-      pixelWidth,
-      pixelHeight,
-      0,
-      0,
-      imgW,
-      imgH,
-      "kitty",
-    );
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.cachedTabImg) {
-      this.cachedTabImg.dispose();
-      this.cachedTabImg = null;
-    }
+    this.tabOverlay.dispose();
     this.lastTabSignature = "";
-    if (this.tabPool) {
-      this.tabPool.dispose();
-      this.tabPool = null;
-    }
+    this.tabRgba = null;
   }
 }

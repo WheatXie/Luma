@@ -1,6 +1,6 @@
 /** Pure half-block pixel canvas with separate scene pixel layer & crisp sprite overlay */
 
-import { type OptimizedBuffer, RGBA } from "@opentui/core";
+import type { OptimizedBuffer } from "@opentui/core";
 import { MOCHA_RGB } from "../theme/palette.ts";
 import type { RGB } from "../types.ts";
 
@@ -145,10 +145,6 @@ export class HybridSurface {
   public pixelAlpha = new Float32Array(0);
   public spriteRgb = new Float32Array(0);
   public spriteAlpha = new Float32Array(0);
-
-  // Reusable RGBA scratch objects for zero-GC flush() (setCell copies buffer[0..3] synchronously)
-  private readonly fgScratch: RGBA = RGBA.fromInts(0, 0, 0, 255);
-  private readonly bgScratch: RGBA = RGBA.fromInts(0, 0, 0, 255);
 
   public resize(cols: number, rows: number): void {
     const w = Math.max(0, cols | 0);
@@ -646,102 +642,54 @@ export class HybridSurface {
     }
   }
 
-  public flush(buffer: OptimizedBuffer, offsetY = 0): void {
-    const maxW = Math.min(this.cols, buffer.width);
-    const maxH = Math.min(this.rows, buffer.height - offsetY);
-    if (maxW <= 0 || maxH <= 0) return;
+  /**
+   * Paints width-one half blocks and spaces into a buffer whose cells and attributes
+   * have already been cleared. Borrow the planes once for the whole scene.
+   */
+  public paintClearedBuffer(buffer: OptimizedBuffer, firstRow: number, endRow: number): void {
+    const { cols, rows, bgRgb, pixelRgb, pixelAlpha, spriteRgb, spriteAlpha } = this;
 
-    const { cols, bgRgb, pixelRgb, pixelAlpha, spriteRgb, spriteAlpha, fgScratch, bgScratch } = this;
-    const fgBuf = fgScratch.buffer;
-    const bgBuf = bgScratch.buffer;
-    const fgM0 = fgBuf[0] & 0xff00;
-    const fgM1 = fgBuf[1] & 0xff00;
-    const fgM2 = fgBuf[2] & 0xff00;
-    const bgM0 = bgBuf[0] & 0xff00;
-    const bgM1 = bgBuf[1] & 0xff00;
-    const bgM2 = bgBuf[2] & 0xff00;
+    buffer.withBuffers(({ width, height, char, fg, bg }) => {
+      const maxCol = Math.min(cols, width);
+      const maxRow = Math.min(rows, height, endRow);
+      for (let row = firstRow; row < maxRow; row++) {
+        for (let col = 0; col < maxCol; col++) {
+          const src = row * cols + col;
+          const dest = row * width + col;
+          const top = src * 2;
+          const bottom = top + 1;
+          const topAlpha = pixelAlpha[top];
+          const bottomAlpha = pixelAlpha[bottom];
+          const topSprite = spriteAlpha[top] > 0.005 ? spriteAlpha[top] : 0;
+          const bottomSprite = spriteAlpha[bottom] > 0.005 ? spriteAlpha[bottom] : 0;
+          const noSprites = topSprite === 0 && bottomSprite === 0;
+          const blank = noSprites && topAlpha <= 0.005 && bottomAlpha <= 0.005;
+          const opaque = noSprites && topAlpha >= 1 && bottomAlpha >= 1;
+          char[dest] = blank ? 0x20 : 0x2580; // space or upper half block
 
-    for (let row = 0; row < maxH; row++) {
-      const destY = row + offsetY;
-      if (destY < 0) continue;
-      const rowBase = row * cols;
-
-      for (let col = 0; col < maxW; col++) {
-        const idx = rowBase + col;
-        const topP = idx * 2;
-        const botP = topP + 1;
-        const pTopA = pixelAlpha[topP];
-        const pBotA = pixelAlpha[botP];
-        const sTopA = spriteAlpha[topP];
-        const sBotA = spriteAlpha[botP];
-
-        // Fast path: fully opaque pixel layer with no sprite overlay (common case for full-canvas scenes)
-        if (pTopA >= 1 && pBotA >= 1 && sTopA <= 0.005 && sBotA <= 0.005) {
-          const top3 = topP * 3;
-          const topR = pixelRgb[top3];
-          const topG = pixelRgb[top3 + 1];
-          const topB = pixelRgb[top3 + 2];
-          const botR = pixelRgb[top3 + 3];
-          const botG = pixelRgb[top3 + 4];
-          const botB = pixelRgb[top3 + 5];
-
-          fgBuf[0] = fgM0 | (topR <= 0 ? 0 : topR >= 255 ? 255 : (topR + 0.5) | 0);
-          fgBuf[1] = fgM1 | (topG <= 0 ? 0 : topG >= 255 ? 255 : (topG + 0.5) | 0);
-          fgBuf[2] = fgM2 | (topB <= 0 ? 0 : topB >= 255 ? 255 : (topB + 0.5) | 0);
-          bgBuf[0] = bgM0 | (botR <= 0 ? 0 : botR >= 255 ? 255 : (botR + 0.5) | 0);
-          bgBuf[1] = bgM1 | (botG <= 0 ? 0 : botG >= 255 ? 255 : (botG + 0.5) | 0);
-          bgBuf[2] = bgM2 | (botB <= 0 ? 0 : botB >= 255 ? 255 : (botB + 0.5) | 0);
-          buffer.setCell(col, destY, "▀", fgScratch, bgScratch);
-          continue;
+          const rgba = dest * 4;
+          const topRgb = top * 3;
+          const bottomRgb = bottom * 3;
+          for (let channel = 0; channel < 3; channel++) {
+            const base = bgRgb[src * 3 + channel];
+            let upper = base;
+            let lower = base;
+            if (opaque) {
+              upper = pixelRgb[topRgb + channel];
+              lower = pixelRgb[bottomRgb + channel];
+            } else if (!blank) {
+              upper = base * (1 - topAlpha) + pixelRgb[topRgb + channel] * topAlpha;
+              lower = base * (1 - bottomAlpha) + pixelRgb[bottomRgb + channel] * bottomAlpha;
+              if (topSprite > 0) upper = upper * (1 - topSprite) + spriteRgb[topRgb + channel] * topSprite;
+              if (bottomSprite > 0) lower = lower * (1 - bottomSprite) + spriteRgb[bottomRgb + channel] * bottomSprite;
+            }
+            fg[rgba + channel] = (clamp(upper, 0, 255) + 0.5) | 0;
+            bg[rgba + channel] = (clamp(lower, 0, 255) + 0.5) | 0;
+          }
+          fg[rgba + 3] = 255;
+          bg[rgba + 3] = 255;
         }
-
-        const c3 = idx * 3;
-        const bgR = bgRgb[c3];
-        const bgG = bgRgb[c3 + 1];
-        const bgB = bgRgb[c3 + 2];
-
-        if (pTopA <= 0.005 && pBotA <= 0.005 && sTopA <= 0.005 && sBotA <= 0.005) {
-          bgBuf[0] = bgM0 | (bgR <= 0 ? 0 : bgR >= 255 ? 255 : (bgR + 0.5) | 0);
-          bgBuf[1] = bgM1 | (bgG <= 0 ? 0 : bgG >= 255 ? 255 : (bgG + 0.5) | 0);
-          bgBuf[2] = bgM2 | (bgB <= 0 ? 0 : bgB >= 255 ? 255 : (bgB + 0.5) | 0);
-          buffer.setCell(col, destY, " ", bgScratch, bgScratch);
-          continue;
-        }
-
-        const top3 = topP * 3;
-        const bot3 = top3 + 3;
-
-        const pTopInv = 1 - pTopA;
-        let topR = bgR * pTopInv + pixelRgb[top3] * pTopA;
-        let topG = bgG * pTopInv + pixelRgb[top3 + 1] * pTopA;
-        let topB = bgB * pTopInv + pixelRgb[top3 + 2] * pTopA;
-
-        const pBotInv = 1 - pBotA;
-        let botR = bgR * pBotInv + pixelRgb[bot3] * pBotA;
-        let botG = bgG * pBotInv + pixelRgb[bot3 + 1] * pBotA;
-        let botB = bgB * pBotInv + pixelRgb[bot3 + 2] * pBotA;
-
-        if (sTopA > 0.005) {
-          const sInv = 1 - sTopA;
-          topR = topR * sInv + spriteRgb[top3] * sTopA;
-          topG = topG * sInv + spriteRgb[top3 + 1] * sTopA;
-          topB = topB * sInv + spriteRgb[top3 + 2] * sTopA;
-        }
-        if (sBotA > 0.005) {
-          const sInv = 1 - sBotA;
-          botR = botR * sInv + spriteRgb[bot3] * sBotA;
-          botG = botG * sInv + spriteRgb[bot3 + 1] * sBotA;
-          botB = botB * sInv + spriteRgb[bot3 + 2] * sBotA;
-        }
-
-        fgBuf[0] = fgM0 | (topR <= 0 ? 0 : topR >= 255 ? 255 : (topR + 0.5) | 0);
-        fgBuf[1] = fgM1 | (topG <= 0 ? 0 : topG >= 255 ? 255 : (topG + 0.5) | 0);
-        fgBuf[2] = fgM2 | (topB <= 0 ? 0 : topB >= 255 ? 255 : (topB + 0.5) | 0);
-        bgBuf[0] = bgM0 | (botR <= 0 ? 0 : botR >= 255 ? 255 : (botR + 0.5) | 0);
-        bgBuf[1] = bgM1 | (botG <= 0 ? 0 : botG >= 255 ? 255 : (botG + 0.5) | 0);
-        bgBuf[2] = bgM2 | (botB <= 0 ? 0 : botB >= 255 ? 255 : (botB + 0.5) | 0);
-        buffer.setCell(col, destY, "▀", fgScratch, bgScratch);
       }
-    }
+    });
   }
 }

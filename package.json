@@ -1,7 +1,7 @@
 {
-  "name": "tempo",
+  "name": "luma",
   "version": "2.0.0",
-  "description": "Tempo — Luminous pixel-art & particle focus clock in the terminal",
+  "description": "Luma — Luminous pixel-art & particle focus clock in the terminal",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {

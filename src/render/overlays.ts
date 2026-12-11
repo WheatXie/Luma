@@ -36,9 +36,13 @@ export interface ModeDraft {
 export const MINUTE_PRESETS = [15, 25, 30, 45, 60, 90] as const;
 export const MODE_ORDER: readonly TimerMode[] = ["countdown", "flow"];
 export const MODE_LABELS: Record<TimerMode, string> = {
-  countdown: "限时模式",
+  countdown: "专注模式",
   flow: "心流模式",
 };
+
+export function getSlotEditorFields(mode: TimerMode): readonly SlotEditorField[] {
+  return mode === "flow" ? ["name", "mode", "icon"] : ["name", "mode", "minutes", "icon"];
+}
 
 const VERTICAL_EIGHTHS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
 
@@ -68,13 +72,8 @@ function drawPanel(
   const x = Math.max(1, Math.floor((buf.width - pw) / 2));
   const y = Math.max(1, Math.floor((buf.height - ph) / 2));
 
-  // Wipe every cell inside the modal box so underlying Braille/half-block glyphs never bleed through
   const bgRgba = toRgba(MOCHA_RGB.surface, 255);
-  for (let ry = y; ry < y + ph; ry++) {
-    for (let rx = x; rx < x + pw; rx++) {
-      buf.setCell(rx, ry, " ", bgRgba, bgRgba);
-    }
-  }
+  buf.fillRect(x, y, pw, ph, bgRgba);
 
   buf.drawBox({
     x,
@@ -233,7 +232,8 @@ export function renderSlotEditorOverlay(
   buf: OptimizedBuffer,
   draft: SlotEditorDraft,
 ): void {
-  const box = drawPanel(buf, 62, 16, MOCHA_RGB.sakura, `框位 ${draft.slotIndex + 1}`);
+  const isFlow = draft.mode === "flow";
+  const box = drawPanel(buf, 62, isFlow ? 14 : 16, MOCHA_RGB.sakura, `框位 ${draft.slotIndex + 1}`);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
@@ -241,7 +241,7 @@ export function renderSlotEditorOverlay(
 
   const isName = draft.focusedField === "name";
   const isMode = draft.focusedField === "mode";
-  const isMins = draft.focusedField === "minutes";
+  const isMins = !isFlow && draft.focusedField === "minutes";
   const isIcon = draft.focusedField === "icon";
 
   // Row 1: Name field
@@ -276,35 +276,41 @@ export function renderSlotEditorOverlay(
     buf.drawText(lbl, mx, box.y + 4, toRgba(pillFg), toRgba(pillBg));
     mx += cellWidth(lbl) + 2;
   }
-
-  // Row 3: Minutes (preset + numeric typing)
-  if (isMins) {
-    buf.drawText("▏", barX, box.y + 6, toRgba(MOCHA_RGB.sakura), bgRgba);
+  if (isFlow && mx + 12 < box.x + box.w - 2) {
+    buf.drawText("正向自由计时", mx + 1, box.y + 4, toRgba(MOCHA_RGB.muted), bgRgba);
   }
-  buf.drawText("时长", lx, box.y + 6, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
-  const minsVal = Math.max(1, parseInt(draft.minutesText || "25", 10) || 25);
-  const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
-  buf.fillRect(lx + 6, box.y + 6, 8, 1, toRgba(minBg));
-  const minDisplay = isMins ? `${draft.minutesText}▏m` : `${draft.minutesText || "25"}m`;
-  buf.drawText(minDisplay, lx + 7, box.y + 6, toRgba(isMins ? MOCHA_RGB.teal : MOCHA_RGB.subtext), toRgba(minBg));
-  let px = lx + 16;
-  for (const m of MINUTE_PRESETS) {
-    const active = m === minsVal;
-    const lbl = active ? `[${m}]` : `${m}`;
-    if (px + lbl.length + 2 < box.x + box.w - 2) {
-      const pCol = active ? (isMins ? MOCHA_RGB.mint : MOCHA_RGB.subtext) : MOCHA_RGB.muted;
-      buf.drawText(lbl, px, box.y + 6, toRgba(pCol), bgRgba);
-      px += lbl.length + 2;
+
+  // Row 3: Minutes (only shown for 专注模式; hidden for 心流模式)
+  if (!isFlow) {
+    if (isMins) {
+      buf.drawText("▏", barX, box.y + 6, toRgba(MOCHA_RGB.sakura), bgRgba);
+    }
+    buf.drawText("时长", lx, box.y + 6, toRgba(isMins ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+    const minsVal = Math.max(1, parseInt(draft.minutesText || "25", 10) || 25);
+    const minBg = isMins ? MOCHA_RGB.surfaceHi : MOCHA_RGB.base;
+    buf.fillRect(lx + 6, box.y + 6, 8, 1, toRgba(minBg));
+    const minDisplay = isMins ? `${draft.minutesText}▏m` : `${draft.minutesText || "25"}m`;
+    buf.drawText(minDisplay, lx + 7, box.y + 6, toRgba(isMins ? MOCHA_RGB.teal : MOCHA_RGB.subtext), toRgba(minBg));
+    let px = lx + 16;
+    for (const m of MINUTE_PRESETS) {
+      const active = m === minsVal;
+      const lbl = active ? `[${m}]` : `${m}`;
+      if (px + lbl.length + 2 < box.x + box.w - 2) {
+        const pCol = active ? (isMins ? MOCHA_RGB.mint : MOCHA_RGB.subtext) : MOCHA_RGB.muted;
+        buf.drawText(lbl, px, box.y + 6, toRgba(pCol), bgRgba);
+        px += lbl.length + 2;
+      }
     }
   }
 
-  // Row 4: 12 recognizable Nerd Font slot icons (4 per row x 3 rows)
+  // Icon row (snugs up cleanly when flow mode hides the duration row)
+  const iconTopY = isFlow ? box.y + 6 : box.y + 8;
   if (isIcon) {
-    buf.drawText("▏", barX, box.y + 8, toRgba(MOCHA_RGB.sakura), bgRgba);
+    buf.drawText("▏", barX, iconTopY, toRgba(MOCHA_RGB.sakura), bgRgba);
   }
-  buf.drawText("图标", lx, box.y + 8, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
+  buf.drawText("图标", lx, iconTopY, toRgba(isIcon ? MOCHA_RGB.sakura : MOCHA_RGB.muted), bgRgba);
   const gridX = lx + 6;
-  const gridY = box.y + 8;
+  const gridY = iconTopY;
   for (let i = 0; i < EMBLEM_ORDER.length; i++) {
     const id: EmblemId = EMBLEM_ORDER[i];
     const spec = EMBLEMS[id];
@@ -343,14 +349,15 @@ export function renderSlotEditorOverlay(
 }
 
 export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: ModeDraft): void {
-  const box = drawPanel(buf, 58, 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
+  const isFlow = draft.mode === "flow";
+  const box = drawPanel(buf, 58, isFlow ? 9 : 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
   const barX = lx - 2;
 
-  const isMode = draft.focusedField === "mode";
-  const isMins = draft.focusedField === "minutes";
+  const isMode = isFlow || draft.focusedField === "mode";
+  const isMins = !isFlow && draft.focusedField === "minutes";
 
   if (isMode) {
     buf.drawText("▏", barX, box.y + 3, toRgba(MOCHA_RGB.sakura), bgRgba);
@@ -370,6 +377,19 @@ export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: 
         : MOCHA_RGB.muted;
     buf.drawText(lbl, mx, box.y + 3, toRgba(pillFg), toRgba(pillBg));
     mx += cellWidth(lbl) + 2;
+  }
+
+  if (isFlow) {
+    buf.drawText("正向自由计时，无时长上限", lx + 6, box.y + 5, toRgba(MOCHA_RGB.muted), bgRgba);
+    drawCentered(
+      buf,
+      "←→ 切换模式 · Enter 应用 · Esc 取消",
+      box.x + box.w / 2,
+      box.y + box.h - 2,
+      MOCHA_RGB.muted,
+      bg,
+    );
+    return;
   }
 
   if (isMins) {
@@ -441,7 +461,7 @@ export function renderHelpOverlay(buf: OptimizedBuffer): void {
     ["Tab", "展开 / 收起抽屉", MOCHA_RGB.teal],
     ["1 - 6", "切换 1~6 号框位", MOCHA_RGB.lavender],
     ["N / Enter", "编辑 / 新建框位", MOCHA_RGB.sakura],
-    ["M", "模式与限时时长", MOCHA_RGB.lavender],
+    ["M", "模式与专注时长", MOCHA_RGB.lavender],
     ["B", "切换像素场景", MOCHA_RGB.sky],
     ["K", "切换小猫毛色 (含幽灵/樱花)", MOCHA_RGB.peach],
     ["A", "设置提示音效", MOCHA_RGB.amber],

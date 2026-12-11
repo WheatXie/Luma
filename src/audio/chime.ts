@@ -308,8 +308,9 @@ export class ChimeService {
   private resolveSoundDir(): string {
     return (
       this.explicitSoundDir ??
+      process.env.LUMA_SOUND_DIR ??
       process.env.TEMPO_SOUND_DIR ??
-      path.join(os.homedir(), ".tempo", "sounds")
+      path.join(os.homedir(), ".luma", "sounds")
     );
   }
 

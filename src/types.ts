@@ -1,4 +1,4 @@
-/** Shared domain, render, audio & storage contracts for Tempo v3 */
+/** Shared domain, render, audio & storage contracts for Luma */
 
 export type RGB = readonly [number, number, number];
 

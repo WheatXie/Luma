@@ -313,7 +313,7 @@ export function renderSeamlessClock(
   }
 }
 
-/** Renders `T E M P O` with a smooth pastel color-flow wave */
+/** Renders `L U M A` with a smooth pastel color-flow wave */
 export function renderColorFlowBrand(
   buffer: OptimizedBuffer,
   x: number,
@@ -322,7 +322,7 @@ export function renderColorFlowBrand(
   bgRgb: RGB,
 ): void {
   if (y < 0 || y >= buffer.height) return;
-  const label = "T E M P O";
+  const label = "L U M A";
   const bgRgba = toRgba(bgRgb);
   const n = BRAND_PASTELS.length;
 

@@ -1,4 +1,4 @@
-/** Atomic JSON persistence & crash-recovery store for Tempo v3 */
+/** Atomic JSON persistence & crash-recovery store for Luma */
 
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -51,7 +51,7 @@ const VALID_ACCENTS = new Set<AccentKey>([
   "rose",
 ]);
 
-/** Seam for loading and saving Tempo's persisted state. */
+/** Seam for loading and saving Luma's persisted state. */
 export interface StorageAdapter {
   load(): PersistedData;
   save(data: PersistedData): number;
@@ -250,20 +250,20 @@ export class AtomicJsonStorage implements StorageAdapter {
     this.explicitPath = filePath;
   }
 
+  private getConfiguredPath(): string | undefined {
+    return this.explicitPath ?? process.env.LUMA_DATA_PATH ?? process.env.TEMPO_DATA_PATH;
+  }
+
   getPath(): string {
-    return (
-      this.explicitPath ??
-      process.env.TEMPO_DATA_PATH ??
-      path.join(os.homedir(), ".tempo", "data.json")
-    );
+    return this.getConfiguredPath() ?? path.join(os.homedir(), ".luma", "data.json");
   }
 
   load(): PersistedData {
-    const filePath = this.getPath();
+    let filePath = this.getPath();
+    if (this.getConfiguredPath() === undefined && !fs.existsSync(filePath)) {
+      filePath = path.join(os.homedir(), ".tempo", "data.json");
+    }
     try {
-      if (!fs.existsSync(filePath)) {
-        return createDefaultData();
-      }
       const rawText = fs.readFileSync(filePath, "utf8");
       const parsed: unknown = JSON.parse(rawText);
       return normalizePersistedData(parsed);

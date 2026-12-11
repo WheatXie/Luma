@@ -1,9 +1,11 @@
-/** Comprehensive unit & rendering verification for Tempo v3 */
+/** Comprehensive unit & rendering verification for Luma */
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { FrameBufferRenderable, RGBA } from "@opentui/core";
+import { createTestRenderer } from "@opentui/core/testing";
 import { ChimeService, synthesizeChimeWav, type AudioPlayer } from "../src/audio/chime.ts";
 import { ClockEngine, cellWidth, centerCells, padEndCells } from "../src/state/clockEngine.ts";
 import { AtomicJsonStorage } from "../src/state/store.ts";
@@ -11,14 +13,15 @@ import { PixelPet } from "../src/render/pet.ts";
 import { createSceneMap } from "../src/render/scenes/index.ts";
 import { HybridSurface } from "../src/render/surface.ts";
 import { SCENE_ORDER, SCENES } from "../src/theme/palette.ts";
-import { MODE_LABELS } from "../src/render/overlays.ts";
+import { KittyOverlay, blendRgbaSrcOver } from "../src/render/kittyOverlay.ts";
+import { MODE_LABELS, getSlotEditorFields } from "../src/render/overlays.ts";
 import type { CatCoat } from "../src/types.ts";
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tempo-v3-test-"));
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "luma-test-"));
 const dataPath = path.join(tmpDir, "data.json");
 const soundDir = path.join(tmpDir, "sounds");
-process.env.TEMPO_DATA_PATH = dataPath;
-process.env.TEMPO_SOUND_DIR = soundDir;
+process.env.LUMA_DATA_PATH = dataPath;
+process.env.LUMA_SOUND_DIR = soundDir;
 
 class MockAudioPlayer implements AudioPlayer {
   public played: string[] = [];
@@ -117,8 +120,32 @@ try {
     assert.notDeepEqual(meta.runningB, meta.idleB);
     assert.ok(meta.icon.length > 0);
   }
-  assert.equal(MODE_LABELS.countdown, "限时模式");
+  assert.equal(MODE_LABELS.countdown, "专注模式");
   assert.equal(MODE_LABELS.flow, "心流模式");
+  assert.deepEqual(getSlotEditorFields("countdown"), ["name", "mode", "minutes", "icon"]);
+  assert.deepEqual(getSlotEditorFields("flow"), ["name", "mode", "icon"]);
+
+  // Direct z=1 True-RGBA Kitty overlay emits zlib-compressed f=32 placement & clean d=I delete
+  const emitted: string[] = [];
+  const overlayTest = new KittyOverlay({
+    imageId: 90099,
+    placementId: 7,
+    zIndex: 1,
+    writer: (s) => emitted.push(s),
+  });
+  const testRgba = new Uint8Array(4 * 4 * 4);
+  blendRgbaSrcOver(testRgba, 0, 120, 220, 240, 0.5);
+  assert.equal(testRgba[3], 128);
+  blendRgbaSrcOver(testRgba, 0, 255, 255, 255, 1);
+  assert.equal(testRgba[3], 255);
+  assert.equal(testRgba[4 + 3], 0); // Outer pixel stays 100% transparent
+  overlayTest.placeRgba(5, 10, 10, 4, 4, 4, testRgba);
+  assert.equal(overlayTest.isVisible(), true);
+  assert.equal(emitted.length, 1);
+  assert.ok(emitted[0].includes("a=T,f=32,o=z,s=4,v=4,i=90099,p=7,c=10,r=4,C=1,z=1,q=2;"));
+  overlayTest.hide();
+  assert.equal(overlayTest.isVisible(), false);
+  assert.ok(emitted[1].includes("a=d,d=I,i=90099,q=2"));
 
   // RGBA pixel sampling writes opaque background samples matching image dimensions
   const rgbaOut = new Uint8Array(132 * 78 * 4);
@@ -177,7 +204,47 @@ try {
   assert.equal(migrated.preferences.catCoat, "calico");
   assert.equal(Object.hasOwn(migrated.preferences, "fps"), false);
 
-  console.log("ALL TEMPO V4 CORE, AUDIO, PIXEL SCENE & PET TESTS PASSED!");
+  // Batched drawing uses the same cells as OpenTUI's checked drawing API.
+  const testRenderer = await createTestRenderer({ width: 3, height: 3 });
+  try {
+    const { renderer } = testRenderer;
+    const actual = new FrameBufferRenderable(renderer, { width: 3, height: 3 });
+    const expected = new FrameBufferRenderable(renderer, { width: 3, height: 3 });
+    renderer.root.add(actual);
+    renderer.root.add(expected);
+    const clear = RGBA.fromInts(1, 2, 3, 255);
+    const top = RGBA.fromInts(80, 100, 120, 255);
+    const bottom = RGBA.fromInts(10, 20, 30, 255);
+    const base = RGBA.fromInts(40, 60, 80, 255);
+    actual.frameBuffer.clear(clear);
+    expected.frameBuffer.clear(clear);
+
+    const raster = new HybridSurface();
+    raster.resize(3, 3);
+    raster.bgRgb.set([40, 60, 80], 4 * 3);
+    raster.plotPixel(0, 2, [80, 100, 120]);
+    raster.plotPixel(0, 3, [10, 20, 30]);
+    raster.plotPixel(1, 2, [80, 100, 120], 0.5);
+    raster.plotSpritePixel(1, 2, [100, 120, 140], 0.5);
+    raster.paintClearedBuffer(actual.frameBuffer, 1, 2);
+
+    expected.frameBuffer.setCell(0, 1, "▀", top, bottom);
+    expected.frameBuffer.setCell(1, 1, "▀", top, base);
+    const black = RGBA.fromInts(0, 0, 0, 255);
+    expected.frameBuffer.setCell(2, 1, " ", black, black);
+    const readCells = (buffer: typeof actual.frameBuffer) =>
+      buffer.withBuffers(({ char, fg, bg, attributes }) => ({
+        char: char.slice(),
+        fg: fg.slice(),
+        bg: bg.slice(),
+        attributes: attributes.slice(),
+      }));
+    assert.deepEqual(readCells(actual.frameBuffer), readCells(expected.frameBuffer));
+  } finally {
+    await testRenderer.dispose();
+  }
+
+  console.log("ALL LUMA CORE, AUDIO, PIXEL SCENE & PET TESTS PASSED!");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

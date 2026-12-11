@@ -1,4 +1,4 @@
-/** Tempo v3 — Thin OpenTUI composition root wiring scenes, pixel cat, 6-slot drawer, audio & 10s store */
+/** Luma — Thin OpenTUI composition root wiring scenes, pixel cat, 6-slot drawer, audio & 10s store */
 
 import {
   createCliRenderer,
@@ -19,10 +19,10 @@ import {
   MODE_LABELS,
   MODE_ORDER,
   MINUTE_PRESETS,
+  getSlotEditorFields,
   type ModeDraft,
   type OverlayKind,
   type SlotEditorDraft,
-  type SlotEditorField,
   renderChimeOverlay,
   renderHelpOverlay,
   renderModeOverlay,
@@ -46,7 +46,9 @@ const CAT_COAT_NAMES: Record<CatCoat, string> = {
   sakura: "樱花",
 };
 
-const SLOT_EDITOR_FIELDS: readonly SlotEditorField[] = ["name", "mode", "minutes", "icon"];
+function isKeyRepeat(key: KeyEvent): boolean {
+  return Boolean(key.repeated || key.eventType === "repeat");
+}
 
 function stepMinutePreset(currentText: string, dir: 1 | -1): string {
   const cur = parseInt(currentText || "25", 10) || 25;
@@ -113,7 +115,7 @@ async function main(): Promise<void> {
   const drawer = new SlotDrawer();
 
   const frameNode = new FrameBufferRenderable(renderer, {
-    id: "tempo-stage",
+    id: "luma-stage",
     width: renderer.width,
     height: renderer.height,
   });
@@ -149,8 +151,13 @@ async function main(): Promise<void> {
   let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   let isShuttingDown = false;
 
-  // Smart ~20 Hz scene rasterization cache (keeps 60 FPS UI while cutting PTY diff traffic)
+  // Keep scene animation and modal backgrounds on their own refresh schedules.
   const SCENE_FRAME_INTERVAL_SEC = 0.045;
+  const MODAL_BACKGROUND_INTERVAL_SEC = 1 / 8;
+  let stageTime = 0;
+  let paintedOverlay: OverlayKind = "none";
+  let paintedDraftMode: TimerSlot["mode"] | null = null;
+  let overlayDirty = false;
   const CLEAR_BG = toRgba(MOCHA_RGB.crust);
   let sceneAccum = 0;
   let lastSceneCols = -1;
@@ -249,6 +256,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    if (overlay !== "none") overlayDirty = true;
     if (key.ctrl && key.name === "c") {
       shutdown();
       return;
@@ -277,10 +285,10 @@ async function main(): Promise<void> {
         return;
       }
       if (key.name === "tab" || key.name === "backtab") {
-        const curIdx = SLOT_EDITOR_FIELDS.indexOf(slotDraft.focusedField);
+        const fields = getSlotEditorFields(slotDraft.mode);
+        const curIdx = Math.max(0, fields.indexOf(slotDraft.focusedField));
         const step = key.shift || key.name === "backtab" ? -1 : 1;
-        slotDraft.focusedField =
-          SLOT_EDITOR_FIELDS[(curIdx + step + SLOT_EDITOR_FIELDS.length) % SLOT_EDITOR_FIELDS.length];
+        slotDraft.focusedField = fields[(curIdx + step + fields.length) % fields.length];
         return;
       }
 
@@ -315,7 +323,7 @@ async function main(): Promise<void> {
           return;
         }
         if (key.name === "down") {
-          slotDraft.focusedField = "minutes";
+          slotDraft.focusedField = slotDraft.mode === "flow" ? "icon" : "minutes";
           return;
         }
         if (key.name === "left" || key.name === "right" || key.name === "space") {
@@ -326,6 +334,10 @@ async function main(): Promise<void> {
       }
 
       if (slotDraft.focusedField === "minutes") {
+        if (slotDraft.mode === "flow") {
+          slotDraft.focusedField = "mode";
+          return;
+        }
         if (key.name === "up") {
           slotDraft.focusedField = "mode";
           return;
@@ -364,7 +376,7 @@ async function main(): Promise<void> {
       }
       if (key.name === "up") {
         if (slotDraft.emblemIdx < 4) {
-          slotDraft.focusedField = "minutes";
+          slotDraft.focusedField = slotDraft.mode === "flow" ? "mode" : "minutes";
         } else {
           slotDraft.emblemIdx -= 4;
         }
@@ -382,15 +394,20 @@ async function main(): Promise<void> {
         engine.updateActiveMode(modeDraft.mode, mins);
         schedulePersist(true);
         overlay = "none";
-        toast(`${MODE_LABELS[modeDraft.mode]} · ${mins}m`);
+        toast(modeDraft.mode === "flow" ? MODE_LABELS.flow : `${MODE_LABELS.countdown} · ${mins}m`);
         return;
       }
       if (key.name === "tab" || key.name === "backtab") {
-        modeDraft.focusedField = modeDraft.focusedField === "mode" ? "minutes" : "mode";
+        if (modeDraft.mode === "flow") {
+          modeDraft.focusedField = "mode";
+        } else {
+          modeDraft.focusedField = modeDraft.focusedField === "mode" ? "minutes" : "mode";
+        }
         return;
       }
-      if (modeDraft.focusedField === "mode") {
-        if (key.name === "down") {
+      if (modeDraft.focusedField === "mode" || modeDraft.mode === "flow") {
+        modeDraft.focusedField = "mode";
+        if (key.name === "down" && modeDraft.mode === "countdown") {
           modeDraft.focusedField = "minutes";
           return;
         }
@@ -460,7 +477,7 @@ async function main(): Promise<void> {
 
     if (key.name === "tab") {
       const now = performance.now();
-      if (key.repeated || key.eventType === "repeat" || now - lastTabAt < TOGGLE_COOLDOWN_MS) {
+      if (isKeyRepeat(key) || now - lastTabAt < TOGGLE_COOLDOWN_MS) {
         return;
       }
       lastTabAt = now;
@@ -564,7 +581,7 @@ async function main(): Promise<void> {
 
     if (key.name === "b") {
       const now = performance.now();
-      if (key.repeated || key.eventType === "repeat" || now - lastSceneCycleAt < TOGGLE_COOLDOWN_MS) {
+      if (isKeyRepeat(key) || now - lastSceneCycleAt < TOGGLE_COOLDOWN_MS) {
         return;
       }
       lastSceneCycleAt = now;
@@ -580,7 +597,7 @@ async function main(): Promise<void> {
 
     if (key.name === "k") {
       const now = performance.now();
-      if (key.repeated || key.eventType === "repeat" || now - lastCoatCycleAt < TOGGLE_COOLDOWN_MS) {
+      if (isKeyRepeat(key) || now - lastCoatCycleAt < TOGGLE_COOLDOWN_MS) {
         return;
       }
       lastCoatCycleAt = now;
@@ -620,13 +637,13 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (key.name === "d") {
+    if (key.name === "d" || key.name === "backspace" || key.name === "delete") {
       if (engine.clearSlot(drawerCursor)) {
         drawerCursor = engine.getActiveIndex();
         schedulePersist(true);
-        toast("已清空框位");
+        toast("已删除计时器");
       } else {
-        toast("至少保留 1 个框位");
+        toast("至少保留 1 个计时器");
       }
       return;
     }
@@ -644,6 +661,21 @@ async function main(): Promise<void> {
     }
   });
 
+  const paintOverlay = (fb: OptimizedBuffer, active: TimerSlot | null) => {
+    if (overlay === "stats") {
+      renderStatsOverlay(fb, cachedAnalytics, engine.getPreferences().dailyGoalMinutes);
+    } else if (overlay === "slot_editor") {
+      renderSlotEditorOverlay(fb, slotDraft);
+    } else if (overlay === "mode") {
+      if (active) renderModeOverlay(fb, active, modeDraft);
+    } else if (overlay === "chime") {
+      renderChimeOverlay(fb, engine.getPreferences().chime);
+    } else if (overlay === "help") {
+      renderHelpOverlay(fb);
+    }
+    overlayDirty = false;
+  };
+
   renderer.setFrameCallback(async (deltaMs: number) => {
     const dt = Math.min(0.1, Math.max(0.001, deltaMs / 1000));
     elapsedTime += dt;
@@ -651,7 +683,8 @@ async function main(): Promise<void> {
 
     const cols = renderer.width;
     const rows = renderer.height;
-    if (frameNode.width !== cols || frameNode.height !== rows) {
+    const resized = frameNode.width !== cols || frameNode.height !== rows;
+    if (resized) {
       frameNode.width = cols;
       frameNode.height = rows;
       frameNode.frameBuffer.resize(cols, rows);
@@ -682,9 +715,37 @@ async function main(): Promise<void> {
     if (!anyRunning) idleSeconds += dt;
     else idleSeconds = 0;
 
-    // 2. Smart ~20 Hz pixel scene rasterization + full 60 FPS UI / pet / spring updates
+    pet.update(dt, {
+      isRunning: Boolean(isRunning),
+      isPaused: Boolean(isPaused),
+      idleSeconds,
+      justCompleted: elapsedTime < completedFlashUntil,
+      justStarted,
+      cols,
+    });
+    justStarted = false;
+
+    const fb = frameNode.frameBuffer;
+    stageTime += dt;
+    sceneAccum += dt;
+    const draftMode = overlay === "mode" ? modeDraft.mode : overlay === "slot_editor" ? slotDraft.mode : null;
+    const canReuseStage =
+      !resized && overlay !== "none" && overlay === paintedOverlay && draftMode === paintedDraftMode;
+
+    // Keep the previous background in place while updating the modal on input.
+    // Mode changes can resize the modal, so rebuild the stage before drawing its new bounds.
+    if (canReuseStage && (overlayDirty || stageTime < MODAL_BACKGROUND_INTERVAL_SEC)) {
+      if (overlayDirty) paintOverlay(fb, active);
+      return;
+    }
+
+    const stageDt = stageTime;
+    stageTime = 0;
+    paintedOverlay = overlay;
+    paintedDraftMode = draftMode;
+
+    // 2. Reuse the slower scene layer between UI frames
     const sceneMeta = SCENES[prefs.scene];
-    const fb: OptimizedBuffer = frameNode.frameBuffer;
     const drawerOffset = prefs.drawerOpen ? 14 : 0;
     const centerX = Math.max(20, Math.floor((cols + drawerOffset) / 2));
     const clockCenterRow = Math.max(5, Math.floor(rows * 0.31));
@@ -697,17 +758,16 @@ async function main(): Promise<void> {
     }
     lastClockStr = timeStr;
     for (let i = 0; i < digitFlares.length; i++) {
-      if (digitFlares[i] > 0) digitFlares[i] = Math.max(0, digitFlares[i] - dt * 2.4);
+      if (digitFlares[i] > 0) digitFlares[i] = Math.max(0, digitFlares[i] - stageDt * 2.4);
     }
 
     // Smoothly blend hero clock colors between each scene's Running and Stopped palettes
     const targetRunBlend = isRunning ? 1 : 0;
-    runBlend += (targetRunBlend - runBlend) * Math.min(1, dt * 5.5);
+    runBlend += (targetRunBlend - runBlend) * Math.min(1, stageDt * 5.5);
 
     const accentA = lerpRgb(sceneMeta.idleA, sceneMeta.runningA, runBlend);
     const accentB = lerpRgb(sceneMeta.idleB, sceneMeta.runningB, runBlend);
 
-    sceneAccum += dt;
     const sceneDirty =
       cols !== lastSceneCols ||
       rows !== lastSceneRows ||
@@ -719,7 +779,7 @@ async function main(): Promise<void> {
       timeStr.length !== lastSceneTimeLen;
 
     if (sceneDirty || sceneAccum >= SCENE_FRAME_INTERVAL_SEC) {
-      const sceneDt = Math.min(0.1, Math.max(0.001, sceneAccum));
+      const sceneDt = sceneAccum;
       sceneAccum = 0;
       lastSceneCols = cols;
       lastSceneRows = rows;
@@ -751,16 +811,6 @@ async function main(): Promise<void> {
       surface.clearSprites();
     }
 
-    pet.update(dt, {
-      isRunning: Boolean(isRunning),
-      isPaused: Boolean(isPaused),
-      idleSeconds,
-      justCompleted: elapsedTime < completedFlashUntil,
-      justStarted,
-      cols,
-    });
-    justStarted = false;
-
     const kittyActive = Boolean(renderer.capabilities?.kitty_graphics || isKittyTerminal) && kittyPet !== null;
     if (!kittyActive) {
       pet.render(surface, Math.max(4, rows - 1));
@@ -768,17 +818,15 @@ async function main(): Promise<void> {
 
     // Clear previous frame & reset OpenTUI's internal drawImage list (fixes O(N) Kitty leak)
     fb.clear(CLEAR_BG);
-    surface.flush(fb, 0);
-    fb.fillRect(0, 0, cols, 1, CLEAR_BG);
-    fb.fillRect(0, rows - 1, cols, 1, CLEAR_BG);
+    surface.paintClearedBuffer(fb, 1, rows - 1);
 
-    // 4. Clean 1-line Top Bar (`TEMPO` | `icon 场景  ·  任务  ·  模式` | `● 今日 时长`)
+    // 4. Clean 1-line Top Bar (`LUMA` | `icon 场景  ·  任务  ·  模式` | `● 今日 时长`)
     renderColorFlowBrand(fb, 2, 0, elapsedTime, MOCHA_RGB.crust);
     const sep = "  ·  ";
     const sepW = cellWidth(sep);
     const scenePart = `${sceneMeta.icon} ${sceneMeta.label}`;
     const slotNamePart = active ? active.name : "空位";
-    const modePart = active ? (active.mode === "flow" ? "心流" : "限时") : "";
+    const modePart = active ? (active.mode === "flow" ? "心流" : "专注") : "";
     const midFull = active
       ? `${scenePart}${sep}${slotNamePart}${sep}${modePart}`
       : `${scenePart}${sep}${slotNamePart}`;
@@ -881,19 +929,24 @@ async function main(): Promise<void> {
       isOpen: prefs.drawerOpen,
       unseenCompleted: engine.unseenCompletedSlots,
       time: elapsedTime,
-      dt,
+      dt: stageDt,
       topY: 1,
       bottomY: rows - 1,
       kittyGraphics: kittyActive,
+      hideKittyTab: overlay !== "none",
       cellMetrics,
     });
 
-    // Render high-res Kitty RGBA cat cleanly when no modal overlays hide it; skip only if overlapping open drawer
+    // Render high-res Kitty RGBA cat cleanly when no modal overlays hide it; delete z=1 placement whenever hidden
     if (kittyActive && kittyPet && overlay === "none") {
       const petState = pet.getRenderState();
       if (drawerW < 4 || petState.x >= drawerW + 3) {
         kittyPet.render(fb, surface, petState, Math.max(4, rows - 1), 3, cellMetrics);
+      } else {
+        kittyPet.hide();
       }
+    } else {
+      kittyPet?.hide();
     }
 
     // 7. Restrained clean typography bottom keycap dock (strictly "音效" for A)
@@ -924,24 +977,13 @@ async function main(): Promise<void> {
       dx += cellWidth(v) + 2;
     }
 
-    // 8. Active Overlay
-    if (overlay === "stats") {
-      renderStatsOverlay(fb, cachedAnalytics, prefs.dailyGoalMinutes);
-    } else if (overlay === "slot_editor") {
-      renderSlotEditorOverlay(fb, slotDraft);
-    } else if (overlay === "mode") {
-      if (active) renderModeOverlay(fb, active, modeDraft);
-    } else if (overlay === "chime") {
-      renderChimeOverlay(fb, prefs.chime);
-    } else if (overlay === "help") {
-      renderHelpOverlay(fb);
-    }
+    paintOverlay(fb, active);
   });
 
   renderer.start();
 }
 
 main().catch((err) => {
-  console.error("Tempo fatal error:", err);
+  console.error("Luma fatal error:", err);
   process.exit(1);
 });
