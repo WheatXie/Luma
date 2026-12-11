@@ -102,7 +102,6 @@ try {
       isRunning: true,
       isPaused: false,
       progress: 0.45,
-      burstNonce: 1,
     };
     sc.update(ctx);
     sc.render(surface, ctx);

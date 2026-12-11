@@ -152,5 +152,4 @@ export interface SceneContext {
   isRunning: boolean;
   isPaused: boolean;
   progress: number;
-  burstNonce: number;
 }

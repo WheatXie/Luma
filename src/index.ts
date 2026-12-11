@@ -122,7 +122,6 @@ async function main(): Promise<void> {
   renderer.root.add(frameNode);
 
   let elapsedTime = 0;
-  let burstNonce = 0;
   let saveFlash = 0;
   let runBlend = engine.getActiveSlot()?.status === "running" ? 1 : 0;
   let toastText = "";
@@ -164,7 +163,6 @@ async function main(): Promise<void> {
   let lastSceneRows = -1;
   let lastSceneId: SceneId | null = null;
   let lastSceneDrawerOpen: boolean | null = null;
-  let lastSceneBurstNonce = -1;
   let lastSceneRunning: boolean | null = null;
   let lastScenePaused: boolean | null = null;
   let lastSceneTimeLen = -1;
@@ -531,10 +529,15 @@ async function main(): Promise<void> {
     }
 
     if (key.name === "space") {
+      if (isKeyRepeat(key)) return;
       engine.updatePreferences({ seenHint: true });
       const active = engine.getActiveSlot();
       const before = active?.status;
       const toggled = engine.toggleSlotRun();
+      if (toggled) {
+        const scene = scenes[engine.getPreferences().scene];
+        scene.onBurst?.(renderer.width, renderer.height);
+      }
       if (toggled && toggled.status === "running" && before !== "running") {
         justStarted = true;
         idleSeconds = 0;
@@ -629,7 +632,6 @@ async function main(): Promise<void> {
       if (!active) return;
       const rec = formatHumanDuration(active.elapsedSeconds);
       engine.completeSlot();
-      burstNonce += 1;
       completedFlashUntil = elapsedTime + 3.5;
       cachedAnalytics = engine.getAnalytics();
       lastAnalyticsAt = elapsedTime;
@@ -701,7 +703,6 @@ async function main(): Promise<void> {
     // 1. Tick 6-slot concurrent engine
     const { completedSlots } = engine.tick(dt);
     if (completedSlots.length > 0) {
-      burstNonce += 1;
       completedFlashUntil = elapsedTime + 3.6;
       cachedAnalytics = engine.getAnalytics();
       lastAnalyticsAt = elapsedTime;
@@ -781,7 +782,6 @@ async function main(): Promise<void> {
       rows !== lastSceneRows ||
       prefs.scene !== lastSceneId ||
       prefs.drawerOpen !== lastSceneDrawerOpen ||
-      burstNonce !== lastSceneBurstNonce ||
       Boolean(isRunning) !== lastSceneRunning ||
       Boolean(isPaused) !== lastScenePaused ||
       timeStr.length !== lastSceneTimeLen;
@@ -793,7 +793,6 @@ async function main(): Promise<void> {
       lastSceneRows = rows;
       lastSceneId = prefs.scene;
       lastSceneDrawerOpen = prefs.drawerOpen;
-      lastSceneBurstNonce = burstNonce;
       lastSceneRunning = Boolean(isRunning);
       lastScenePaused = Boolean(isPaused);
       lastSceneTimeLen = timeStr.length;
@@ -808,7 +807,6 @@ async function main(): Promise<void> {
         isRunning: Boolean(isRunning),
         isPaused: Boolean(isPaused),
         progress: slotProgress(active),
-        burstNonce,
       };
       sceneRenderer.update(sceneCtx);
       sceneRenderer.render(surface, sceneCtx);

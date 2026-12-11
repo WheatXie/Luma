@@ -71,8 +71,6 @@ export class PlanetScene implements SceneAdapter {
   private rotAngle = 0.4;
   private shootCooldown = 1.4;
   private sparkCooldown = 0.16;
-  private lastBurstNonce = 0;
-  private burstHandled = false;
 
   // Cached static night sky + nebula + planet atmosphere halo backdrop
   private cachedBackdrop = new Float32Array(0);
@@ -123,11 +121,6 @@ export class PlanetScene implements SceneAdapter {
   }
 
   public onBurst(cols: number, rows: number): void {
-    this.spawnBurst(cols, rows);
-    this.burstHandled = true;
-  }
-
-  private spawnBurst(cols: number, rows: number): void {
     const { radius, cx, cy } = this.getPlanetGeometry(cols, rows);
     for (let i = 0; i < 28; i++) {
       const ang = -Math.PI * 0.86 + (i / 27) * Math.PI * 0.72 + (Math.random() - 0.5) * 0.08;
@@ -151,14 +144,6 @@ export class PlanetScene implements SceneAdapter {
     const motion = ctx.isRunning ? 1.0 + ctx.progress * 0.25 : ctx.isPaused ? 0.22 : 0.58;
     this.simTime += dt * motion;
     this.rotAngle += dt * motion * 0.22;
-
-    if (ctx.burstNonce !== this.lastBurstNonce) {
-      if (!this.burstHandled && ctx.burstNonce > this.lastBurstNonce) {
-        this.spawnBurst(ctx.cols, ctx.rows);
-      }
-      this.lastBurstNonce = ctx.burstNonce;
-    }
-    this.burstHandled = false;
 
     // Shooting stars (pure normalized screen trajectories -> 100% pixel-aligned in render!)
     this.shootCooldown -= dt * motion;
