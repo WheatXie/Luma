@@ -45,9 +45,9 @@ export class SpiralNebulaScene implements SceneAdapter {
   private burstHandled = false;
 
   constructor() {
-    // 360 pinpoint stars along 4 logarithmic spiral arms (2 primary + 2 secondary)
+    // 680 pinpoint stars along 4 logarithmic spiral arms (2 primary + 2 secondary)
     const arms = 4;
-    for (let i = 0; i < 360; i++) {
+    for (let i = 0; i < 680; i++) {
       const r1 = hash3(i, 11, 1);
       const r2 = hash3(i, 29, 3);
       const r3 = hash3(i, 47, 5);
@@ -55,10 +55,10 @@ export class SpiralNebulaScene implements SceneAdapter {
 
       const arm = i % arms;
       const isPrimary = arm % 2 === 0;
-      const radiusNorm = 0.04 + Math.pow(r1, 0.82) * 0.96;
+      const radiusNorm = 0.05 + Math.pow(r1, 0.78) * 0.95;
       const armOffset = (arm / arms) * Math.PI * 2;
-      const spiralTwist = radiusNorm * 3.85;
-      const scatter = (r2 + r3 - 1) * (isPrimary ? 0.34 : 0.52) * (0.35 + radiusNorm * 0.75);
+      const spiralTwist = radiusNorm * 4.2;
+      const scatter = (r2 + r3 - 1) * (isPrimary ? 0.28 : 0.44) * (0.28 + radiusNorm * 0.75);
 
       this.galaxyStars.push({
         radiusNorm,
@@ -66,7 +66,7 @@ export class SpiralNebulaScene implements SceneAdapter {
         armScatter: scatter,
         orbitSpeed: 0.14 + 0.24 / (0.28 + radiusNorm),
         twinklePhase: r4 * Math.PI * 2,
-        isSparkle: i % 11 === 0,
+        isSparkle: i % 10 === 0,
         glyph: SPARKLE_GLYPHS[i % SPARKLE_GLYPHS.length],
       });
     }
@@ -175,9 +175,9 @@ export class SpiralNebulaScene implements SceneAdapter {
       }
     }
 
-    // Tilted 2x4 Braille logarithmic spiral galaxy
-    const majorBx = Math.min(cols * 0.86, rows * 1.65);
-    const minorBx = majorBx * 0.56;
+    // Tilted 2x4 Braille logarithmic spiral galaxy spanning wide across the sky
+    const majorBx = Math.min(cols * 1.28, rows * 2.38);
+    const minorBx = majorBx * 0.54;
     const cxBx = cx * 2;
     const cyBy = cy * 4;
 
@@ -194,14 +194,14 @@ export class SpiralNebulaScene implements SceneAdapter {
       if (col < 0 || col >= cols || row < 0 || row >= rows * 0.84) continue;
 
       const tw = 0.55 + 0.45 * Math.sin(this.simTime * 2.4 + gs.twinklePhase);
-      const starRgb = this.armColor(gs.radiusNorm);
-      const bg = surface.getCellBackground(col, row);
-      const brightness = clamp((1.05 - gs.radiusNorm * 0.35) * (0.65 + tw * 0.35), 0.25, 1);
+      const baseArm = this.armColor(gs.radiusNorm);
+      const starRgb = lerpRgb(baseArm, MOCHA_RGB.text, 0.28 + tw * 0.24);
+      const brightness = clamp((1.05 - gs.radiusNorm * 0.28) * (0.78 + tw * 0.22), 0.42, 1);
 
-      if (gs.isSparkle && tw > 0.5) {
-        surface.plotGlyph(col, row, gs.glyph, lerpRgb(starRgb, MOCHA_RGB.text, 0.35), 0.45 + tw * 0.5);
+      if (gs.isSparkle && tw > 0.45) {
+        surface.plotGlyph(col, row, gs.glyph, starRgb, 0.55 + tw * 0.45);
       } else {
-        surface.plotBraille(bx, by, lerpRgb(bg, starRgb, brightness), 0.7 + brightness * 0.7);
+        surface.plotBraille(bx, by, starRgb, 0.8 + brightness * 0.8);
       }
     }
 

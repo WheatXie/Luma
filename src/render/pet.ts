@@ -93,26 +93,26 @@ const COAT_PALETTES: Record<CatCoat, CoatPalette> = {
   ghost: {
     outline: hexToRgb("#45b8cc"),
     fur: hexToRgb("#7cf5f0"),
-    highlight: hexToRgb("#c2fffc"),
+    highlight: hexToRgb("#d6ffff"),
     patchA: hexToRgb("#a8fffb"),
     patchB: hexToRgb("#5fd8e0"),
     stripe: hexToRgb("#9af7f4"),
-    eyeLeft: hexToRgb("#f4fffd"),
-    eyeRight: hexToRgb("#f4fffd"),
+    eyeLeft: hexToRgb("#0d3b4c"),
+    eyeRight: hexToRgb("#0d3b4c"),
     shadow: hexToRgb("#45b8cc"),
-    bodyAlpha: 0.86,
-    outlineAlpha: 0.78,
-    eyeAlpha: 0.98,
+    bodyAlpha: 0.88,
+    outlineAlpha: 0.84,
+    eyeAlpha: 1,
   },
   sakura: {
     outline: hexToRgb("#6e3b5c"),
     fur: hexToRgb("#ffb3d4"),
-    highlight: hexToRgb("#fff0f6"),
+    highlight: hexToRgb("#fff2f7"),
     patchA: hexToRgb("#ff8ec0"),
     patchB: hexToRgb("#f29ac2"),
     stripe: hexToRgb("#ff9ec8"),
-    eyeLeft: hexToRgb("#ff5c8a"),
-    eyeRight: hexToRgb("#ff5c8a"),
+    eyeLeft: hexToRgb("#4a1936"),
+    eyeRight: hexToRgb("#4a1936"),
     shadow: hexToRgb("#4c2842"),
     bodyAlpha: 1,
     outlineAlpha: 1,
@@ -638,16 +638,16 @@ export class PixelPet {
   private spawnHeartBurst(): void {
     const centerBx = (this.x + SPRITE_W * 0.5) * 2;
     const baseBy = (this.lastRowsEstimate() * 2 - SPRITE_H) * 2;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       this.particles.push({
         kind: "heart",
-        bx: centerBx + (i - 1) * 7 + (Math.random() - 0.5) * 3,
-        by: baseBy - 4 - i * 2,
-        vx: (i - 1) * 3.5,
-        vy: -5.5 - Math.random() * 2.5,
+        bx: centerBx + (i === 0 ? -7 : 7),
+        by: baseBy - 6 - i * 4,
+        vx: i === 0 ? -2.4 : 2.4,
+        vy: -4.5 - i * 1.2,
         age: 0,
-        ttl: 1.5 + i * 0.25,
-        phase: i * 1.1,
+        ttl: 1.4 + i * 0.3,
+        phase: i * 1.4,
       });
     }
   }

@@ -126,13 +126,18 @@ export function centerCells(str: string, targetCells: number, fillChar = " "): s
   return padSide(left) + str + padSide(right);
 }
 
-/** Formats seconds as `HH:MM:SS`. */
+/** Formats seconds as `MM:SS` under 1 hour, or `HH:MM:SS` when `hours >= 1`. */
 export function formatClockHMS(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(safe / 3600);
   const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  if (h > 0) {
+    return `${String(h).padStart(2, "0")}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
 }
 
 /** Formats seconds as a compact human-readable duration (`45s`, `25m`, `1h 25m`). */

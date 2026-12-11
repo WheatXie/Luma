@@ -67,8 +67,9 @@ export class SonarSeaScene implements SceneAdapter {
   constructor() {
     // Seed initial sonar rings so the scene opens mid-pulse
     this.waves.push(
-      { cxNorm: 0.5, cyNorm: 0.78, radius: 6, maxRadius: 56, speed: 12, color: MOCHA_RGB.cyan, isBurst: false },
-      { cxNorm: 0.5, cyNorm: 0.78, radius: 26, maxRadius: 56, speed: 12, color: MOCHA_RGB.lavender, isBurst: false },
+      { cxNorm: 0.5, cyNorm: 0.76, radius: 5, maxRadius: 56, speed: 13, color: MOCHA_RGB.cyan, isBurst: false },
+      { cxNorm: 0.5, cyNorm: 0.76, radius: 20, maxRadius: 56, speed: 13, color: MOCHA_RGB.lavender, isBurst: false },
+      { cxNorm: 0.5, cyNorm: 0.76, radius: 36, maxRadius: 56, speed: 13, color: MOCHA_RGB.teal, isBurst: false },
     );
 
     for (let i = 0; i < 96; i++) {
@@ -143,13 +144,13 @@ export class SonarSeaScene implements SceneAdapter {
 
     const maxR = Math.max(ctx.rows * 1.1, ctx.cols * 0.52);
     this.pulseTimer += dt * motion;
-    const interval = ctx.isRunning ? 1.85 : 2.8;
+    const interval = ctx.isRunning ? 1.2 : 2.1;
     if (this.pulseTimer >= interval) {
       this.pulseTimer = 0;
       const ringColor = this.waves.length % 2 === 0 ? MOCHA_RGB.cyan : MOCHA_RGB.lavender;
       this.waves.push({
         cxNorm: 0.5,
-        cyNorm: 0.78,
+        cyNorm: 0.76,
         radius: 1.5,
         maxRadius: maxR,
         speed: ctx.isRunning ? 13.5 : 9.5,
