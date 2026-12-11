@@ -6,9 +6,9 @@ export type TimerMode = "flow" | "countdown";
 
 export type TimerStatus = "idle" | "running" | "paused" | "completed";
 
-export type SceneId = "planet" | "sonar_sea" | "cyber_rain" | "spiral_nebula" | "ember_hearth";
+export type SceneId = "planet" | "sakura_lake";
 
-export type CatCoat = "calico" | "void" | "ginger" | "odd_eye" | "ghost" | "sakura";
+export type CatCoat = "calico" | "void" | "ginger" | "ghost" | "sakura";
 
 export type CatAction =
   | "sit_idle"
@@ -133,6 +133,10 @@ export interface SceneMeta {
   icon: string;
   accentA: RGB;
   accentB: RGB;
+  runningA: RGB;
+  runningB: RGB;
+  idleA: RGB;
+  idleB: RGB;
 }
 
 export interface SceneContext {

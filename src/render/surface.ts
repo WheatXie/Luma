@@ -1,21 +1,8 @@
-/** Unified high-resolution HybridSurface rendering engine (2x4 Braille + Glyph Shader + Half-Block Sprite) */
+/** Pure half-block pixel canvas with separate scene pixel layer & crisp sprite overlay */
 
 import type { OptimizedBuffer } from "@opentui/core";
 import { MOCHA_RGB, lerpRgb, toRgba } from "../theme/palette.ts";
 import type { RGB } from "../types.ts";
-
-/** Standard Unicode Braille dot bitmask indexed by [subY 0..3][subX 0..1] */
-const BRAILLE_MAP: readonly [
-  readonly [number, number],
-  readonly [number, number],
-  readonly [number, number],
-  readonly [number, number],
-] = [
-  [0x01, 0x08],
-  [0x02, 0x10],
-  [0x04, 0x20],
-  [0x40, 0x80],
-];
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -29,11 +16,25 @@ export function hash3(ix: number, iy: number, iz: number): number {
   return (h >>> 0) / 4294967295;
 }
 
+const BAYER_4X4 = [
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+] as const;
+
+/** 4x4 ordered Bayer dithering threshold in [0, 1) for authentic luminous pixel shading */
+export function bayer4(x: number, y: number): number {
+  const ix = ((Math.floor(x) % 4) + 4) % 4;
+  const iy = ((Math.floor(y) % 4) + 4) % 4;
+  return BAYER_4X4[iy * 4 + ix] / 16;
+}
+
 function fade5(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-/** Smooth continuous 3D value noise in [-1, 1] for turbulence, clouds, continents & curl fields */
+/** Smooth continuous 3D value noise in [-1, 1] for planetary topography, clouds & water ripples */
 export function smoothNoise(x: number, y: number, t: number): number {
   const ix = Math.floor(x);
   const iy = Math.floor(y);
@@ -82,18 +83,18 @@ export function fbmNoise(x: number, y: number, t: number, octaves = 3): number {
 }
 
 export interface SparkParticle {
-  bx: number;
-  by: number;
+  px: number;
+  py: number;
   vx: number;
   vy: number;
   life: number;
   maxLife: number;
   colorA: RGB;
   colorB: RGB;
-  radius: number;
+  hasGlow?: boolean;
 }
 
-/** Shared helper for stepping and drawing glowing Braille spark particles */
+/** Step and render crisp 1px / 2px luminous pixel-art sparks in pure half-block coordinates */
 export function stepAndRenderSparks(
   sparks: SparkParticle[],
   surface: HybridSurface,
@@ -111,24 +112,20 @@ export function stepAndRenderSparks(
     }
     s.vx *= damp;
     s.vy = s.vy * damp + gravity * dt;
-    s.bx += s.vx * dt;
-    s.by += s.vy * dt;
+    s.px += s.vx * dt;
+    s.py += s.vy * dt;
 
     const t = s.life / s.maxLife;
     const fade = Math.sin((1 - t) * Math.PI * 0.5);
-    const col = Math.floor(s.bx * 0.5);
-    const row = Math.floor(s.by * 0.25);
-    const bg = surface.getCellBackground(col, row);
-    const baseRgb = lerpRgb(s.colorA, s.colorB, t);
-    const litRgb = lerpRgb(bg, baseRgb, fade);
-
-    if (s.radius > 0.8 && t < 0.6) {
-      surface.brailleDisc(s.bx, s.by, s.radius * (1 - t * 0.5), litRgb, fade * 1.4);
-    } else {
-      surface.plotBraille(s.bx, s.by, litRgb, fade * 1.3);
-    }
-    if (fade > 0.35) {
-      surface.addBgGlow(col, row, 2.4, 1.3, baseRgb, fade * 0.14);
+    const colRgb = lerpRgb(s.colorA, s.colorB, t);
+    surface.plotPixel(s.px, s.py, colRgb, fade);
+    if (s.hasGlow && fade > 0.38) {
+      // Crisp 1px pixel shimmer halo (avoids boxy additive rectangles on single-pixel sparks)
+      const soft = fade * 0.32;
+      surface.plotPixel(s.px - 1, s.py, colRgb, soft);
+      surface.plotPixel(s.px + 1, s.py, colRgb, soft);
+      surface.plotPixel(s.px, s.py - 1, colRgb, soft);
+      surface.plotPixel(s.px, s.py + 1, colRgb, soft);
     }
   }
 }
@@ -138,12 +135,8 @@ export class HybridSurface {
   public rows = 0;
 
   public bgRgb = new Float32Array(0);
-  public brailleBits = new Uint8Array(0);
-  public brailleRgb = new Float32Array(0);
-  public brailleWeight = new Float32Array(0);
-  public glyphChars: string[] = [];
-  public glyphRgb = new Float32Array(0);
-  public glyphAlpha = new Float32Array(0);
+  public pixelRgb = new Float32Array(0);
+  public pixelAlpha = new Float32Array(0);
   public spriteRgb = new Float32Array(0);
   public spriteAlpha = new Float32Array(0);
 
@@ -155,12 +148,8 @@ export class HybridSurface {
       this.rows = h;
       const cells = w * h;
       this.bgRgb = new Float32Array(cells * 3);
-      this.brailleBits = new Uint8Array(cells);
-      this.brailleRgb = new Float32Array(cells * 3);
-      this.brailleWeight = new Float32Array(cells);
-      this.glyphChars = new Array<string>(cells).fill("");
-      this.glyphRgb = new Float32Array(cells * 3);
-      this.glyphAlpha = new Float32Array(cells);
+      this.pixelRgb = new Float32Array(cells * 2 * 3);
+      this.pixelAlpha = new Float32Array(cells * 2);
       this.spriteRgb = new Float32Array(cells * 2 * 3);
       this.spriteAlpha = new Float32Array(cells * 2);
       return;
@@ -170,12 +159,8 @@ export class HybridSurface {
 
   public clear(): void {
     this.bgRgb.fill(0);
-    this.brailleBits.fill(0);
-    this.brailleRgb.fill(0);
-    this.brailleWeight.fill(0);
-    this.glyphChars.fill("");
-    this.glyphRgb.fill(0);
-    this.glyphAlpha.fill(0);
+    this.pixelRgb.fill(0);
+    this.pixelAlpha.fill(0);
     this.spriteRgb.fill(0);
     this.spriteAlpha.fill(0);
   }
@@ -199,30 +184,58 @@ export class HybridSurface {
     }
   }
 
-  public setBg(col: number, row: number, rgb: RGB): void {
-    const c = Math.floor(col);
-    const r = Math.floor(row);
-    if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return;
-    const c3 = (r * this.cols + c) * 3;
-    this.bgRgb[c3] = rgb[0];
-    this.bgRgb[c3 + 1] = rgb[1];
-    this.bgRgb[c3 + 2] = rgb[2];
+  /** Fills every vertical half-block scanline (0..rows*2-1) for silky-smooth pixel gradients */
+  public fillPixelGradientY(topRgb: RGB, botRgb: RGB): void {
+    const { cols, rows, pixelRgb, pixelAlpha } = this;
+    const pRows = rows * 2;
+    if (cols <= 0 || pRows <= 0) return;
+    const denom = pRows > 1 ? pRows - 1 : 1;
+    for (let py = 0; py < pRows; py++) {
+      const t = py / denom;
+      const r = topRgb[0] + (botRgb[0] - topRgb[0]) * t;
+      const g = topRgb[1] + (botRgb[1] - topRgb[1]) * t;
+      const b = topRgb[2] + (botRgb[2] - topRgb[2]) * t;
+      const row = py >> 1;
+      const half = py & 1;
+      for (let px = 0; px < cols; px++) {
+        const pIdx = (row * cols + px) * 2 + half;
+        const c3 = pIdx * 3;
+        pixelRgb[c3] = r;
+        pixelRgb[c3 + 1] = g;
+        pixelRgb[c3 + 2] = b;
+        pixelAlpha[pIdx] = 1;
+      }
+    }
   }
 
-  public blendBg(col: number, row: number, rgb: RGB, alpha: number): void {
+  /** Alpha-blends a pixel onto the half-block scene layer `(cols x rows*2)` */
+  public plotPixel(px: number, py: number, rgb: RGB, alpha = 1): void {
     if (alpha <= 0) return;
-    const c = Math.floor(col);
-    const r = Math.floor(row);
-    if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return;
+    const x = Math.floor(px);
+    const y = Math.floor(py);
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.rows * 2) return;
     const a = alpha >= 1 ? 1 : alpha;
+    const row = y >> 1;
+    const half = y & 1;
+    const pIdx = (row * this.cols + x) * 2 + half;
+    const dstA = this.pixelAlpha[pIdx];
+    const c3 = pIdx * 3;
+    if (dstA <= 0 || a >= 1) {
+      this.pixelRgb[c3] = rgb[0];
+      this.pixelRgb[c3 + 1] = rgb[1];
+      this.pixelRgb[c3 + 2] = rgb[2];
+      this.pixelAlpha[pIdx] = Math.max(dstA, a);
+      return;
+    }
     const inv = 1 - a;
-    const c3 = (r * this.cols + c) * 3;
-    this.bgRgb[c3] = this.bgRgb[c3] * inv + rgb[0] * a;
-    this.bgRgb[c3 + 1] = this.bgRgb[c3 + 1] * inv + rgb[1] * a;
-    this.bgRgb[c3 + 2] = this.bgRgb[c3 + 2] * inv + rgb[2] * a;
+    this.pixelRgb[c3] = this.pixelRgb[c3] * inv + rgb[0] * a;
+    this.pixelRgb[c3 + 1] = this.pixelRgb[c3 + 1] * inv + rgb[1] * a;
+    this.pixelRgb[c3 + 2] = this.pixelRgb[c3 + 2] * inv + rgb[2] * a;
+    this.pixelAlpha[pIdx] = Math.min(1, dstA + a * (1 - dstA));
   }
 
-  public addBgGlow(
+  /** Smooth additive quartic glow directly in half-block pixel coordinates `(cols x rows*2)` */
+  public addPixelGlow(
     cx: number,
     cy: number,
     rx: number,
@@ -231,94 +244,85 @@ export class HybridSurface {
     intensity: number,
   ): void {
     if (rx <= 0 || ry <= 0 || intensity <= 0 || this.cols <= 0 || this.rows <= 0) return;
-    const minC = Math.max(0, Math.floor(cx - rx));
-    const maxC = Math.min(this.cols - 1, Math.ceil(cx + rx));
-    const minR = Math.max(0, Math.floor(cy - ry));
-    const maxR = Math.min(this.rows - 1, Math.ceil(cy + ry));
+    const pRows = this.rows * 2;
+    const minX = Math.max(0, Math.floor(cx - rx));
+    const maxX = Math.min(this.cols - 1, Math.ceil(cx + rx));
+    const minY = Math.max(0, Math.floor(cy - ry));
+    const maxY = Math.min(pRows - 1, Math.ceil(cy + ry));
     const invRx = 1 / rx;
     const invRy = 1 / ry;
-    const { cols, bgRgb } = this;
+    const { cols, pixelRgb, pixelAlpha } = this;
 
-    for (let row = minR; row <= maxR; row++) {
-      const ny = (row - cy) * invRy;
+    for (let py = minY; py <= maxY; py++) {
+      const ny = (py - cy) * invRy;
       const ny2 = ny * ny;
       if (ny2 >= 1) continue;
-      for (let col = minC; col <= maxC; col++) {
-        const nx = (col - cx) * invRx;
+      const row = py >> 1;
+      const half = py & 1;
+      for (let px = minX; px <= maxX; px++) {
+        const nx = (px - cx) * invRx;
         const d2 = nx * nx + ny2;
         if (d2 >= 1) continue;
-        // Smooth quartic bell reaching 0 at d2 === 1 so no hard ellipse border can appear
         const oneMinus = 1 - d2;
         const w = oneMinus * oneMinus * intensity;
-        const c3 = (row * cols + col) * 3;
-        bgRgb[c3] = Math.min(255, bgRgb[c3] + rgb[0] * w);
-        bgRgb[c3 + 1] = Math.min(255, bgRgb[c3 + 1] + rgb[1] * w);
-        bgRgb[c3 + 2] = Math.min(255, bgRgb[c3 + 2] + rgb[2] * w);
-      }
-    }
-  }
-
-  public plotBraille(bx: number, by: number, rgb: RGB, weight = 1): void {
-    if (weight <= 0) return;
-    const ix = Math.floor(bx);
-    const iy = Math.floor(by);
-    if (ix < 0 || ix >= this.cols * 2 || iy < 0 || iy >= this.rows * 4) return;
-    const col = ix >> 1;
-    const row = iy >> 2;
-    const idx = row * this.cols + col;
-    this.brailleBits[idx] |= BRAILLE_MAP[iy & 3][ix & 1];
-    const c3 = idx * 3;
-    this.brailleRgb[c3] += rgb[0] * weight;
-    this.brailleRgb[c3 + 1] += rgb[1] * weight;
-    this.brailleRgb[c3 + 2] += rgb[2] * weight;
-    this.brailleWeight[idx] += weight;
-  }
-
-  public brailleDisc(bx: number, by: number, r: number, rgb: RGB, weight = 1): void {
-    if (r <= 0.6) {
-      this.plotBraille(bx, by, rgb, weight);
-      return;
-    }
-    const ceilR = Math.ceil(r);
-    const r2 = r * r;
-    for (let dy = -ceilR; dy <= ceilR; dy++) {
-      for (let dx = -ceilR; dx <= ceilR; dx++) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= r2) {
-          const edge = 1 - (d2 / r2) * 0.35;
-          this.plotBraille(bx + dx, by + dy, rgb, weight * edge);
+        const pIdx = (row * cols + px) * 2 + half;
+        const c3 = pIdx * 3;
+        pixelRgb[c3] = Math.min(255, pixelRgb[c3] + rgb[0] * w);
+        pixelRgb[c3 + 1] = Math.min(255, pixelRgb[c3 + 1] + rgb[1] * w);
+        pixelRgb[c3 + 2] = Math.min(255, pixelRgb[c3 + 2] + rgb[2] * w);
+        if (pixelAlpha[pIdx] < 1) {
+          pixelAlpha[pIdx] = Math.min(1, pixelAlpha[pIdx] + w);
         }
       }
     }
   }
 
-  public brailleLine(x0: number, y0: number, x1: number, y1: number, rgb: RGB, weight = 1): void {
+  /** Crisp 1px pixel-aligned gradient streak for shooting stars and light rays */
+  public drawPixelLine(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    rgbA: RGB,
+    rgbB: RGB,
+    alphaA = 1,
+    alphaB = 0,
+  ): void {
     const dx = x1 - x0;
     const dy = y1 - y0;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      this.plotBraille(x0 + dx * t, y0 + dy * t, rgb, weight);
+      const px = Math.round(x0 + dx * t);
+      const py = Math.round(y0 + dy * t);
+      const rgb = lerpRgb(rgbA, rgbB, t);
+      const a = alphaA + (alphaB - alphaA) * t;
+      this.plotPixel(px, py, rgb, a);
     }
   }
 
-  public plotGlyph(col: number, row: number, ch: string, rgb: RGB, alpha = 1): void {
-    if (alpha <= 0 || !ch) return;
-    const c = Math.floor(col);
-    const r = Math.floor(row);
-    if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return;
-    const a = alpha > 1 ? 1 : alpha;
-    const idx = r * this.cols + c;
-    if (this.glyphChars[idx] === "" || a >= this.glyphAlpha[idx]) {
-      this.glyphChars[idx] = ch;
-      this.glyphAlpha[idx] = a;
-      const c3 = idx * 3;
-      this.glyphRgb[c3] = rgb[0];
-      this.glyphRgb[c3 + 1] = rgb[1];
-      this.glyphRgb[c3 + 2] = rgb[2];
+  /** Crisp 4-point pixel-art star glint centered at `(px, py)` */
+  public drawStarCross(
+    px: number,
+    py: number,
+    armLen: number,
+    coreRgb: RGB,
+    armRgb: RGB,
+    alpha = 1,
+  ): void {
+    const cx = Math.round(px);
+    const cy = Math.round(py);
+    this.plotPixel(cx, cy, coreRgb, alpha);
+    for (let d = 1; d <= armLen; d++) {
+      const a = alpha * (1 - (d - 1) / (armLen + 0.35)) * 0.85;
+      this.plotPixel(cx - d, cy, armRgb, a);
+      this.plotPixel(cx + d, cy, armRgb, a);
+      this.plotPixel(cx, cy - d, armRgb, a);
+      this.plotPixel(cx, cy + d, armRgb, a);
     }
   }
 
+  /** Foreground half-block sprite pixel (unaffected by clock halo dimming) */
   public plotSpritePixel(sx: number, sy: number, rgb: RGB, alpha = 1): void {
     if (alpha <= 0) return;
     const x = Math.floor(sx);
@@ -348,9 +352,21 @@ export class HybridSurface {
     this.spriteAlpha[pIdx] = outA;
   }
 
+  /** Additive glow helper for foreground sprite effects (ghost wisps, sakura aura) */
+  public addSpriteGlow(
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    rgb: RGB,
+    intensity: number,
+  ): void {
+    this.addPixelGlow(cx, cy, rx, ry, rgb, intensity);
+  }
+
   /**
-   * Smoothly attenuates bgRgb, brailleRgb, and glyphAlpha inside an organic Gaussian ellipse
-   * so floating UI/clock elements remain legible with zero rectangular boundary.
+   * Smoothly attenuates the scene layer inside an organic Gaussian ellipse behind the clock.
+   * Must be invoked before `pet.render()` (or only touches bgRgb + pixelRgb, never spriteRgb).
    */
   public softDimRadial(
     centerCol: number,
@@ -361,14 +377,13 @@ export class HybridSurface {
   ): void {
     if (rx <= 0 || ry <= 0 || amount <= 0 || this.cols <= 0 || this.rows <= 0) return;
     const amt = amount > 1 ? 1 : amount;
-    // Extend loop out to 2.6 sigma where exp(-1.45 * 2.6^2) < 0.00006
     const minC = Math.max(0, Math.floor(centerCol - rx * 2.6));
     const maxC = Math.min(this.cols - 1, Math.ceil(centerCol + rx * 2.6));
     const minR = Math.max(0, Math.floor(centerRow - ry * 2.6));
     const maxR = Math.min(this.rows - 1, Math.ceil(centerRow + ry * 2.6));
     const invRx = 1 / rx;
     const invRy = 1 / ry;
-    const { cols, bgRgb, brailleRgb, glyphAlpha } = this;
+    const { cols, bgRgb, pixelRgb } = this;
 
     for (let row = minR; row <= maxR; row++) {
       const ny = (row - centerRow) * invRy;
@@ -384,41 +399,113 @@ export class HybridSurface {
         bgRgb[c3] *= dim;
         bgRgb[c3 + 1] *= dim;
         bgRgb[c3 + 2] *= dim;
-        brailleRgb[c3] *= dim;
-        brailleRgb[c3 + 1] *= dim;
-        brailleRgb[c3 + 2] *= dim;
-        glyphAlpha[idx] *= dim;
+
+        const top3 = idx * 6;
+        pixelRgb[top3] *= dim;
+        pixelRgb[top3 + 1] *= dim;
+        pixelRgb[top3 + 2] *= dim;
+        pixelRgb[top3 + 3] *= dim;
+        pixelRgb[top3 + 4] *= dim;
+        pixelRgb[top3 + 5] *= dim;
       }
     }
   }
 
+  /** Returns the visual average scene background at `(col, row)` for seamless floating widgets */
   public getCellBackground(col: number, row: number): RGB {
     const c = Math.floor(col);
     const r = Math.floor(row);
     if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) {
       return MOCHA_RGB.crust;
     }
-    const c3 = (r * this.cols + c) * 3;
-    return [this.bgRgb[c3], this.bgRgb[c3 + 1], this.bgRgb[c3 + 2]];
+    const idx = r * this.cols + c;
+    const c3 = idx * 3;
+    const bgR = this.bgRgb[c3];
+    const bgG = this.bgRgb[c3 + 1];
+    const bgB = this.bgRgb[c3 + 2];
+
+    const topP = idx * 2;
+    const botP = topP + 1;
+    const tA = this.pixelAlpha[topP];
+    const bA = this.pixelAlpha[botP];
+    if (tA <= 0 && bA <= 0) return [bgR, bgG, bgB];
+
+    const t3 = topP * 3;
+    const b3 = botP * 3;
+    const tInv = 1 - tA;
+    const bInv = 1 - bA;
+    return [
+      ((bgR * tInv + this.pixelRgb[t3] * tA) + (bgR * bInv + this.pixelRgb[b3] * bA)) * 0.5,
+      ((bgG * tInv + this.pixelRgb[t3 + 1] * tA) + (bgG * bInv + this.pixelRgb[b3 + 1] * bA)) * 0.5,
+      ((bgB * tInv + this.pixelRgb[t3 + 2] * tA) + (bgB * bInv + this.pixelRgb[b3 + 2] * bA)) * 0.5,
+    ];
   }
 
-  public flush(buffer: OptimizedBuffer, offsetY = 1): void {
+  /**
+   * Samples the pre-composited half-block scene layer (`bgRgb + pixelRgb`) into an RGBA
+   * `Uint8Array` covering terminal cells `[colStart, colStart+cellCols) x [rowStart, rowStart+cellRows)`
+   * so high-res Kitty RGBA overlays composite seamlessly onto the background with zero seam.
+   */
+  public samplePixelRgba(
+    colStart: number,
+    rowStart: number,
+    cellCols: number,
+    cellRows: number,
+    outRgba: Uint8Array,
+    imgW: number,
+    imgH: number,
+  ): void {
+    const pRows = this.rows * 2;
+    const { cols, bgRgb, pixelRgb, pixelAlpha } = this;
+    const [fallbackR, fallbackG, fallbackB] = MOCHA_RGB.crust;
+
+    for (let iy = 0; iy < imgH; iy++) {
+      const sy = Math.floor(rowStart * 2 + ((iy + 0.5) / imgH) * (cellRows * 2));
+      const inY = sy >= 0 && sy < pRows;
+      const tRow = sy >> 1;
+      const half = sy & 1;
+
+      for (let ix = 0; ix < imgW; ix++) {
+        const sx = Math.floor(colStart + ((ix + 0.5) / imgW) * cellCols);
+        const dst = (iy * imgW + ix) * 4;
+
+        if (!inY || sx < 0 || sx >= cols) {
+          outRgba[dst] = fallbackR;
+          outRgba[dst + 1] = fallbackG;
+          outRgba[dst + 2] = fallbackB;
+          outRgba[dst + 3] = 255;
+          continue;
+        }
+
+        const idx = tRow * cols + sx;
+        const c3 = idx * 3;
+        const pIdx = idx * 2 + half;
+        const pA = pixelAlpha[pIdx];
+        let r = bgRgb[c3];
+        let g = bgRgb[c3 + 1];
+        let b = bgRgb[c3 + 2];
+        if (pA > 0) {
+          const p3 = pIdx * 3;
+          const inv = 1 - pA;
+          r = r * inv + pixelRgb[p3] * pA;
+          g = g * inv + pixelRgb[p3 + 1] * pA;
+          b = b * inv + pixelRgb[p3 + 2] * pA;
+        }
+
+        outRgba[dst] = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0;
+        outRgba[dst + 1] = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0;
+        outRgba[dst + 2] = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0;
+        outRgba[dst + 3] = 255;
+      }
+    }
+  }
+
+  public flush(buffer: OptimizedBuffer, offsetY = 0): void {
     const maxW = Math.min(this.cols, buffer.width);
     const maxH = Math.min(this.rows, buffer.height - offsetY);
     if (maxW <= 0 || maxH <= 0) return;
 
-    const {
-      cols,
-      bgRgb,
-      brailleBits,
-      brailleRgb,
-      brailleWeight,
-      glyphChars,
-      glyphRgb,
-      glyphAlpha,
-      spriteRgb,
-      spriteAlpha,
-    } = this;
+    const { cols, bgRgb, pixelRgb, pixelAlpha, spriteRgb, spriteAlpha } = this;
 
     for (let row = 0; row < maxH; row++) {
       const destY = row + offsetY;
@@ -426,61 +513,50 @@ export class HybridSurface {
       for (let col = 0; col < maxW; col++) {
         const idx = row * cols + col;
         const c3 = idx * 3;
-        const bg: RGB = [bgRgb[c3], bgRgb[c3 + 1], bgRgb[c3 + 2]];
+        const bgR = bgRgb[c3];
+        const bgG = bgRgb[c3 + 1];
+        const bgB = bgRgb[c3 + 2];
 
         const topP = idx * 2;
         const botP = topP + 1;
-        const topA = spriteAlpha[topP];
-        const botA = spriteAlpha[botP];
+        const pTopA = pixelAlpha[topP];
+        const pBotA = pixelAlpha[botP];
+        const sTopA = spriteAlpha[topP];
+        const sBotA = spriteAlpha[botP];
 
-        if (topA > 0.005 || botA > 0.005) {
-          const top3 = topP * 3;
-          const bot3 = botP * 3;
-          const topInv = 1 - topA;
-          const botInv = 1 - botA;
-          const fgRgb: RGB = [
-            bg[0] * topInv + spriteRgb[top3] * topA,
-            bg[1] * topInv + spriteRgb[top3 + 1] * topA,
-            bg[2] * topInv + spriteRgb[top3 + 2] * topA,
-          ];
-          const botColor: RGB = [
-            bg[0] * botInv + spriteRgb[bot3] * botA,
-            bg[1] * botInv + spriteRgb[bot3 + 1] * botA,
-            bg[2] * botInv + spriteRgb[bot3 + 2] * botA,
-          ];
-          buffer.setCell(col, destY, "▀", toRgba(fgRgb), toRgba(botColor));
+        if (pTopA <= 0.005 && pBotA <= 0.005 && sTopA <= 0.005 && sBotA <= 0.005) {
+          const bgRgba = toRgba([bgR, bgG, bgB]);
+          buffer.setCell(col, destY, " ", bgRgba, bgRgba);
           continue;
         }
 
-        const gCh = glyphChars[idx];
-        const gA = glyphAlpha[idx];
-        if (gCh !== "" && gA > 0.01) {
-          const inv = 1 - gA;
-          const fgRgb: RGB = [
-            bg[0] * inv + glyphRgb[c3] * gA,
-            bg[1] * inv + glyphRgb[c3 + 1] * gA,
-            bg[2] * inv + glyphRgb[c3 + 2] * gA,
-          ];
-          const bgRgba = toRgba(bg);
-          buffer.setCell(col, destY, gCh, toRgba(fgRgb), bgRgba);
-          continue;
+        const top3 = topP * 3;
+        const bot3 = botP * 3;
+
+        const pTopInv = 1 - pTopA;
+        let topR = bgR * pTopInv + pixelRgb[top3] * pTopA;
+        let topG = bgG * pTopInv + pixelRgb[top3 + 1] * pTopA;
+        let topB = bgB * pTopInv + pixelRgb[top3 + 2] * pTopA;
+
+        const pBotInv = 1 - pBotA;
+        let botR = bgR * pBotInv + pixelRgb[bot3] * pBotA;
+        let botG = bgG * pBotInv + pixelRgb[bot3 + 1] * pBotA;
+        let botB = bgB * pBotInv + pixelRgb[bot3 + 2] * pBotA;
+
+        if (sTopA > 0.005) {
+          const sInv = 1 - sTopA;
+          topR = topR * sInv + spriteRgb[top3] * sTopA;
+          topG = topG * sInv + spriteRgb[top3 + 1] * sTopA;
+          topB = topB * sInv + spriteRgb[top3 + 2] * sTopA;
+        }
+        if (sBotA > 0.005) {
+          const sInv = 1 - sBotA;
+          botR = botR * sInv + spriteRgb[bot3] * sBotA;
+          botG = botG * sInv + spriteRgb[bot3 + 1] * sBotA;
+          botB = botB * sInv + spriteRgb[bot3 + 2] * sBotA;
         }
 
-        const bits = brailleBits[idx];
-        if (bits > 0) {
-          const w = brailleWeight[idx] > 0 ? brailleWeight[idx] : 1;
-          const fgRgb: RGB = [
-            brailleRgb[c3] / w,
-            brailleRgb[c3 + 1] / w,
-            brailleRgb[c3 + 2] / w,
-          ];
-          const bgRgba = toRgba(bg);
-          buffer.setCell(col, destY, String.fromCharCode(0x2800 + bits), toRgba(fgRgb), bgRgba);
-          continue;
-        }
-
-        const bgRgba = toRgba(bg);
-        buffer.setCell(col, destY, " ", bgRgba, bgRgba);
+        buffer.setCell(col, destY, "▀", toRgba([topR, topG, topB]), toRgba([botR, botG, botB]));
       }
     }
   }

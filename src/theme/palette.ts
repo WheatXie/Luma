@@ -104,46 +104,30 @@ export const SCENES: Record<SceneId, SceneMeta> = {
   planet: {
     id: "planet",
     label: "星海蓝球",
-    icon: "󰇧",
-    accentA: MOCHA_RGB.teal,
-    accentB: MOCHA_RGB.sky,
+    icon: "✦",
+    accentA: hexToRgb("#6ef8f0"),
+    accentB: hexToRgb("#a8e8ff"),
+    runningA: hexToRgb("#6ef8f0"), // luminous crystal aqua
+    runningB: hexToRgb("#a8e8ff"), // starlight ice-cyan
+    idleA: hexToRgb("#6386bd"),    // calm slate sapphire
+    idleB: hexToRgb("#7c8ac4"),    // misty deep periwinkle
   },
-  sonar_sea: {
-    id: "sonar_sea",
-    label: "声呐深海",
-    icon: "󰐰",
-    accentA: MOCHA_RGB.cyan,
-    accentB: MOCHA_RGB.lavender,
-  },
-  cyber_rain: {
-    id: "cyber_rain",
-    label: "代码雨夜",
-    icon: "󰖗",
-    accentA: MOCHA_RGB.sky,
-    accentB: MOCHA_RGB.sakura,
-  },
-  spiral_nebula: {
-    id: "spiral_nebula",
-    label: "星璇银河",
-    icon: "󰖙",
-    accentA: MOCHA_RGB.lavender,
-    accentB: MOCHA_RGB.sakura,
-  },
-  ember_hearth: {
-    id: "ember_hearth",
-    label: "紫焰星炉",
-    icon: "󰈸",
-    accentA: MOCHA_RGB.sakura,
-    accentB: MOCHA_RGB.amber,
+  sakura_lake: {
+    id: "sakura_lake",
+    label: "樱月星湖",
+    icon: "✿",
+    accentA: hexToRgb("#ffa8d0"),
+    accentB: hexToRgb("#ffe5c4"),
+    runningA: hexToRgb("#ffa8d0"), // luminous blossom sakura
+    runningB: hexToRgb("#ffe5c4"), // warm moonlight pearl-gold
+    idleA: hexToRgb("#9c7fb0"),    // dusk plum-lavender
+    idleB: hexToRgb("#7d7aad"),    // misty twilight indigo
   },
 };
 
 export const SCENE_ORDER: readonly SceneId[] = [
   "planet",
-  "sonar_sea",
-  "cyber_rain",
-  "spiral_nebula",
-  "ember_hearth",
+  "sakura_lake",
 ];
 
 /** Critically-damped / slightly underdamped spring for smooth fluid drawer & UI transitions */

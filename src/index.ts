@@ -6,7 +6,7 @@ import {
   type KeyEvent,
   type OptimizedBuffer,
 } from "@opentui/core";
-import { CHIME_LABELS, CHIME_ORDER, ChimeService } from "./audio/chime.ts";
+import { CHIME_ORDER, ChimeService } from "./audio/chime.ts";
 import {
   ClockEngine,
   cellWidth,
@@ -29,18 +29,18 @@ import {
   renderStatsOverlay,
 } from "./render/overlays.ts";
 import { PixelPet } from "./render/pet.ts";
+import { KittyPetRenderer } from "./render/kittyPet.ts";
 import { createSceneMap } from "./render/scenes/index.ts";
 import { HybridSurface } from "./render/surface.ts";
 import { EMBLEM_ORDER, EMBLEMS, UI_ICONS } from "./theme/icons.ts";
-import { ACCENTS, MOCHA_RGB, SCENE_ORDER, SCENES, lerpRgb, toRgba } from "./theme/palette.ts";
+import { MOCHA_RGB, SCENE_ORDER, SCENES, lerpRgb, toRgba } from "./theme/palette.ts";
 import type { CatCoat, TimerSlot } from "./types.ts";
 
-const CAT_COATS: readonly CatCoat[] = ["calico", "void", "ginger", "odd_eye", "ghost", "sakura"];
+const CAT_COATS: readonly CatCoat[] = ["calico", "void", "ginger", "ghost", "sakura"];
 const CAT_COAT_NAMES: Record<CatCoat, string> = {
   calico: "三花",
   void: "黑猫",
   ginger: "橘猫",
-  odd_eye: "异瞳白",
   ghost: "幽灵",
   sakura: "樱花",
 };
@@ -71,12 +71,26 @@ async function main(): Promise<void> {
   const scenes = createSceneMap();
   const surface = new HybridSurface();
   const pet = new PixelPet(engine.getPreferences().catCoat);
-  const drawer = new SlotDrawer();
 
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
     targetFps: 30,
   });
+
+  const isKittyTerminal = Boolean(
+    renderer.capabilities?.kitty_graphics ||
+    process.env.KITTY_WINDOW_ID ||
+    (process.env.TERM ?? "").includes("kitty"),
+  );
+  let kittyPet: KittyPetRenderer | null = null;
+  if (isKittyTerminal) {
+    try {
+      kittyPet = new KittyPetRenderer();
+    } catch {
+      kittyPet = null;
+    }
+  }
+  const drawer = new SlotDrawer();
 
   const frameNode = new FrameBufferRenderable(renderer, {
     id: "tempo-stage",
@@ -88,6 +102,7 @@ async function main(): Promise<void> {
   let elapsedTime = 0;
   let burstNonce = 0;
   let saveFlash = 0;
+  let runBlend = engine.getActiveSlot()?.status === "running" ? 1 : 0;
   let toastText = "";
   let toastUntil = 0;
   let idleSeconds = 0;
@@ -153,6 +168,8 @@ async function main(): Promise<void> {
   const shutdown = () => {
     clearInterval(saveTimer);
     engine.persistNow();
+    kittyPet?.dispose();
+    drawer.dispose();
     renderer.destroy();
     process.exit(0);
   };
@@ -185,7 +202,7 @@ async function main(): Promise<void> {
         drawerCursor = slotDraft.slotIndex;
         persistCheckpoint(true);
         overlay = "none";
-        toast(`${EMBLEMS[created.emblem].glyph} ${created.name}`);
+        toast(created.name);
         return;
       }
       if (key.name === "tab") {
@@ -319,7 +336,7 @@ async function main(): Promise<void> {
       const slot = engine.getSlot(idx);
       if (slot) {
         engine.selectSlot(idx);
-        toast(`${EMBLEMS[slot.emblem].glyph} ${slot.name}`);
+        toast(slot.name);
       } else {
         openSlotEditor(idx);
       }
@@ -405,7 +422,7 @@ async function main(): Promise<void> {
       const next = SCENE_ORDER[(idx + 1) % SCENE_ORDER.length];
       engine.updatePreferences({ scene: next });
       persistCheckpoint(false);
-      toast(`${SCENES[next].icon} ${SCENES[next].label}`);
+      toast(SCENES[next].label);
       return;
     }
 
@@ -416,7 +433,7 @@ async function main(): Promise<void> {
       engine.updatePreferences({ catCoat: next });
       pet.setCoat(next);
       persistCheckpoint(false);
-      toast(`${UI_ICONS.cat} ${CAT_COAT_NAMES[next]}`);
+      toast(`${CAT_COAT_NAMES[next]}`);
       return;
     }
 
@@ -504,7 +521,7 @@ async function main(): Promise<void> {
     if (!anyRunning) idleSeconds += dt;
     else idleSeconds = 0;
 
-    // 2. Render active high-res scene + pet onto full-screen HybridSurface (1:1 coords with fb!)
+    // 2. Render pure pixel scene, apply seamless halo behind clock BEFORE pet so pet stays crisp!
     surface.resize(cols, rows);
 
     const sceneMeta = SCENES[prefs.scene];
@@ -522,18 +539,6 @@ async function main(): Promise<void> {
     sceneRenderer.update(sceneCtx);
     sceneRenderer.render(surface, sceneCtx);
 
-    pet.update(dt, {
-      isRunning: Boolean(isRunning),
-      isPaused: Boolean(isPaused),
-      idleSeconds,
-      justCompleted: elapsedTime < completedFlashUntil,
-      justStarted,
-      cols,
-    });
-    justStarted = false;
-    pet.render(surface, Math.max(4, rows - 1));
-
-    // 3. Soften underlying scene organically behind the floating clock (ZERO rectangular cutout!)
     const fb: OptimizedBuffer = frameNode.frameBuffer;
     const drawerOffset = prefs.drawerOpen ? 14 : 0;
     const centerX = Math.max(20, Math.floor((cols + drawerOffset) / 2));
@@ -550,31 +555,48 @@ async function main(): Promise<void> {
       if (digitFlares[i] > 0) digitFlares[i] = Math.max(0, digitFlares[i] - dt * 2.4);
     }
 
-    const activeAccent = active ? (ACCENTS[active.accent] ?? ACCENTS.pink) : null;
-    const accentA = isRunning && activeAccent ? activeAccent.aRgb : sceneMeta.accentA;
-    const accentB = isRunning && activeAccent ? activeAccent.bRgb : sceneMeta.accentB;
+    // Smoothly blend hero clock colors between each scene's Running and Stopped palettes
+    const targetRunBlend = isRunning ? 1 : 0;
+    runBlend += (targetRunBlend - runBlend) * Math.min(1, dt * 5.5);
 
-    // Soften clock halo -> flush 1:1 surface -> draw clock & motifs sampling exact cell bg!
-    surface.softDimRadial(centerX, clockCenterRow, Math.max(16, timeStr.length * 4 + 8), 6, 0.36);
+    const accentA = lerpRgb(sceneMeta.idleA, sceneMeta.runningA, runBlend);
+    const accentB = lerpRgb(sceneMeta.idleB, sceneMeta.runningB, runBlend);
+
+    // Soften scene halo gently behind clock + hint while keeping compact cat undimmed
+    surface.softDimRadial(centerX, clockCenterRow + 1, Math.max(18, timeStr.length * 4 + 9), 7, 0.36);
+
+    pet.update(dt, {
+      isRunning: Boolean(isRunning),
+      isPaused: Boolean(isPaused),
+      idleSeconds,
+      justCompleted: elapsedTime < completedFlashUntil,
+      justStarted,
+      cols,
+    });
+    justStarted = false;
+
+    const kittyActive = Boolean(renderer.capabilities?.kitty_graphics || isKittyTerminal) && kittyPet !== null;
+    if (!kittyActive) {
+      pet.render(surface, Math.max(4, rows - 1));
+    }
 
     surface.flush(fb, 0);
     fb.fillRect(0, 0, cols, 1, toRgba(MOCHA_RGB.crust));
     fb.fillRect(0, rows - 1, cols, 1, toRgba(MOCHA_RGB.crust));
 
-    // 4. Top minimal 1-line chrome
+    // 4. Clean zero-icon-soup 1-line Top Bar (`TEMPO` | `场景 · 任务 · 模式` | `● 今日 时长`)
     renderColorFlowBrand(fb, 2, 0, elapsedTime, MOCHA_RGB.crust);
-    const activeEmblem = active ? EMBLEMS[active.emblem] : EMBLEMS.lotus;
-    const slotLabel = active
-      ? `${activeEmblem.glyph} ${active.name} · ${active.mode === "flow" ? UI_ICONS.flow : UI_ICONS.countdown}`
-      : "空框位";
-    const midPill = `${sceneMeta.icon} ${sceneMeta.label}   ${slotLabel}`;
+    const modeName = active ? (active.mode === "flow" ? "心流" : "专注") : "";
+    const activeTitle = active ? `${active.name} · ${modeName}` : "空位";
+    const midPill = `${sceneMeta.label}   ·   ${activeTitle}`;
     const midX = Math.max(15, Math.floor((cols - cellWidth(midPill)) / 2));
-    fb.drawText(`${sceneMeta.icon} ${sceneMeta.label}`, midX, 0, toRgba(sceneMeta.accentA), toRgba(MOCHA_RGB.crust));
-    const slotX = midX + cellWidth(`${sceneMeta.icon} ${sceneMeta.label}`) + 3;
-    if (slotX + cellWidth(slotLabel) < cols - 12) {
+    fb.drawText(sceneMeta.label, midX, 0, toRgba(sceneMeta.runningA), toRgba(MOCHA_RGB.crust));
+    const sepX = midX + cellWidth(sceneMeta.label);
+    if (sepX + cellWidth(`   ·   ${activeTitle}`) < cols - 16) {
+      fb.drawText("   ·   ", sepX, 0, toRgba(MOCHA_RGB.muted), toRgba(MOCHA_RGB.crust));
       fb.drawText(
-        slotLabel,
-        slotX,
+        activeTitle,
+        sepX + 7,
         0,
         toRgba(isRunning ? MOCHA_RGB.text : MOCHA_RGB.subtext),
         toRgba(MOCHA_RGB.crust),
@@ -583,11 +605,10 @@ async function main(): Promise<void> {
 
     const todayStr = formatHumanDuration(cachedAnalytics.todaySeconds);
     const saveCol = saveFlash > 0.05 ? lerpRgb(MOCHA_RGB.mint, MOCHA_RGB.text, saveFlash * 0.6) : MOCHA_RGB.mint;
-    const saveGlyph = saveFlash > 0.15 ? UI_ICONS.spark : UI_ICONS.dot;
-    const rightTxt = `${saveGlyph} ${todayStr}`;
+    const rightTxt = `${UI_ICONS.dot} 今日 ${todayStr}`;
     const rx = Math.max(0, cols - cellWidth(rightTxt) - 2);
-    fb.drawText(saveGlyph, rx, 0, toRgba(saveCol), toRgba(MOCHA_RGB.crust));
-    fb.drawText(` ${todayStr}`, rx + 1, 0, toRgba(MOCHA_RGB.subtext), toRgba(MOCHA_RGB.crust));
+    fb.drawText(UI_ICONS.dot, rx, 0, toRgba(saveCol), toRgba(MOCHA_RGB.crust));
+    fb.drawText(` 今日 ${todayStr}`, rx + 1, 0, toRgba(MOCHA_RGB.subtext), toRgba(MOCHA_RGB.crust));
 
     // 5. Floating Seamless Shadowed Clock + Micro-Motifs
     renderSeamlessClock(fb, surface, {
@@ -633,22 +654,23 @@ async function main(): Promise<void> {
         msg = `${UI_ICONS.resume} 按 R 续接`;
         msgCol = MOCHA_RGB.amber;
       } else if (!prefs.seenHint && !isRunning && rows >= 22) {
-        msg = "Space 启停 · Tab 抽屉 · B 换景 · S 复盘";
+        msg = "Space 开始  ·  Tab 抽屉  ·  M 模式  ·  K 猫色";
       }
       if (msg) {
         const mx = Math.max(0, Math.floor(centerX - cellWidth(msg) / 2));
-        for (let ci = 0; ci < msg.length; ci++) {
-          const ch = msg[ci];
+        let colX = mx;
+        for (const ch of msg) {
           const cw = cellWidth(ch);
-          const colX = mx + cellWidth(msg.slice(0, ci));
+          if (cw <= 0) continue;
           const bgAt = surface.getCellBackground(colX, statusY);
-          if (cw > 0) fb.drawText(ch, colX, statusY, toRgba(msgCol), toRgba(bgAt));
+          fb.drawText(ch, colX, statusY, toRgba(msgCol), toRgba(bgAt));
+          colX += cw;
         }
       }
     }
 
-    // 6. Collapsible 6-Slot Left Drawer
-    drawer.render(fb, {
+    // 6. Retina Glass Pull-Tab / Aligned Rounded 6-Slot Left Drawer
+    const drawerW = drawer.render(fb, surface, {
       slots: engine.getSlots(),
       activeSlot: engine.getActiveIndex(),
       drawerCursor,
@@ -658,21 +680,27 @@ async function main(): Promise<void> {
       dt,
       topY: 1,
       bottomY: rows - 1,
+      kittyGraphics: kittyActive,
     });
 
-    // 7. Rich Icon Bottom Keycap Dock
+    // Render high-res Kitty RGBA cat cleanly when drawer is closed (and no modal overlays hide it)
+    if (kittyActive && kittyPet && drawerW < 4 && overlay === "none") {
+      kittyPet.render(fb, surface, pet.getRenderState(), Math.max(4, rows - 1), 3);
+    }
+
+    // 7. Restrained clean typography bottom keycap dock (strictly "音效" for A)
     const dockItems: Array<[string, string]> = [
-      [`${isRunning ? UI_ICONS.pause : UI_ICONS.play} Space`, isRunning ? "暂停" : "开始"],
-      [`${UI_ICONS.resume} R`, "续接"],
-      [`${prefs.drawerOpen ? UI_ICONS.drawerOpen : UI_ICONS.drawerClosed} Tab`, "抽屉"],
+      ["Space", isRunning ? "暂停" : "开始"],
+      ["R", "续接"],
+      ["Tab", "抽屉"],
       ["1-6", "框位"],
-      [`${UI_ICONS.mode} M`, "模式"],
-      [`${UI_ICONS.scene} B`, "场景"],
-      [`${UI_ICONS.cat} K`, "猫色"],
-      [`${UI_ICONS.sound} A`, CHIME_LABELS[prefs.chime]],
-      [`${UI_ICONS.stats} S`, "复盘"],
-      [`${UI_ICONS.help} ?`, "帮助"],
-      [`${UI_ICONS.quit} Q`, "退出"],
+      ["M", "模式"],
+      ["B", "场景"],
+      ["K", "猫色"],
+      ["A", "音效"],
+      ["S", "复盘"],
+      ["?", "帮助"],
+      ["Q", "退出"],
     ];
     let totalDockW = 0;
     for (const [k, v] of dockItems) totalDockW += cellWidth(k) + cellWidth(v) + 3;
@@ -692,7 +720,7 @@ async function main(): Promise<void> {
     if (overlay === "stats") {
       renderStatsOverlay(fb, cachedAnalytics, prefs.dailyGoalMinutes);
     } else if (overlay === "slot_editor") {
-      renderSlotEditorOverlay(fb, slotDraft, elapsedTime);
+      renderSlotEditorOverlay(fb, slotDraft);
     } else if (overlay === "mode") {
       if (active) renderModeOverlay(fb, active, modeDraft);
     } else if (overlay === "chime") {

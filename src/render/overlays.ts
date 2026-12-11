@@ -8,7 +8,7 @@ import {
   formatHumanDuration,
   padEndCells,
 } from "../state/clockEngine.ts";
-import { EMBLEM_ORDER, EMBLEMS, UI_ICONS, renderEmblem2x2 } from "../theme/icons.ts";
+import { EMBLEM_ORDER, EMBLEMS, UI_ICONS } from "../theme/icons.ts";
 import { ACCENTS, MOCHA_RGB, lerpRgb, toRgba } from "../theme/palette.ts";
 import type { AnalyticsSummary, ChimeId, EmblemId, RGB, TimerMode, TimerSlot } from "../types.ts";
 
@@ -30,8 +30,8 @@ export interface ModeDraft {
 export const MINUTE_PRESETS = [15, 25, 30, 45, 60, 90] as const;
 export const MODE_ORDER: readonly TimerMode[] = ["countdown", "flow"];
 export const MODE_LABELS: Record<TimerMode, string> = {
-  countdown: `${UI_ICONS.countdown} 倒计时`,
-  flow: `${UI_ICONS.flow} 心流正计`,
+  countdown: "专注模式",
+  flow: "心流模式",
 };
 
 const VERTICAL_EIGHTHS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
@@ -93,7 +93,7 @@ export function renderStatsOverlay(
   analytics: AnalyticsSummary,
   dailyGoalMinutes: number,
 ): void {
-  const box = drawPanel(buf, 74, 24, MOCHA_RGB.teal, `${UI_ICONS.stats} 数据复盘`);
+  const box = drawPanel(buf, 74, 24, MOCHA_RGB.teal, "数据复盘");
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const innerW = box.w - 4;
@@ -212,9 +212,8 @@ export function renderStatsOverlay(
 export function renderSlotEditorOverlay(
   buf: OptimizedBuffer,
   draft: SlotEditorDraft,
-  time: number,
 ): void {
-  const box = drawPanel(buf, 62, 16, MOCHA_RGB.sakura, `${UI_ICONS.add} 框位 ${draft.slotIndex + 1}`);
+  const box = drawPanel(buf, 62, 16, MOCHA_RGB.sakura, `框位 ${draft.slotIndex + 1}`);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
@@ -251,23 +250,27 @@ export function renderSlotEditorOverlay(
     }
   }
 
-  // 12 Geometric Pixel Emblems showcase (6 per row, 2 rows -> Image 3 inspiration!)
+  // 12 recognizable Nerd Font slot icons (4 per row x 3 rows)
   buf.drawText("图标", lx, box.y + 8, toRgba(MOCHA_RGB.muted), bgRgba);
   const gridX = lx + 6;
   const gridY = box.y + 8;
   for (let i = 0; i < EMBLEM_ORDER.length; i++) {
     const id: EmblemId = EMBLEM_ORDER[i];
-    const colIdx = i % 6;
-    const rowIdx = Math.floor(i / 6);
-    const ex = gridX + colIdx * 8;
-    const ey = gridY + rowIdx * 3;
+    const spec = EMBLEMS[id];
+    const accent = ACCENTS[spec.accent] ?? ACCENTS.pink;
+    const colIdx = i % 4;
+    const rowIdx = Math.floor(i / 4);
+    const ex = gridX + colIdx * 12;
+    const ey = gridY + rowIdx;
     const selected = i === draft.emblemIdx;
     const cellBg = selected ? MOCHA_RGB.surfaceHi : bg;
+    const cellBgRgba = toRgba(cellBg);
     if (selected) {
-      buf.fillRect(ex - 1, ey, 7, 2, toRgba(cellBg));
-      buf.drawText("▎", ex - 1, ey, toRgba(MOCHA_RGB.sakura), toRgba(cellBg));
+      buf.fillRect(ex - 1, ey, 11, 1, cellBgRgba);
+      buf.drawText("▏", ex - 1, ey, toRgba(MOCHA_RGB.sakura), cellBgRgba);
     }
-    renderEmblem2x2(buf, ex, ey, id, cellBg, selected ? time * 3.2 : i * 0.4);
+    buf.drawText(spec.glyph, ex + 1, ey, toRgba(accent.aRgb), cellBgRgba);
+    buf.drawText(spec.label, ex + 3, ey, toRgba(selected ? MOCHA_RGB.text : MOCHA_RGB.subtext), cellBgRgba);
   }
 
   drawCentered(
@@ -281,7 +284,7 @@ export function renderSlotEditorOverlay(
 }
 
 export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: ModeDraft): void {
-  const box = drawPanel(buf, 52, 10, MOCHA_RGB.lavender, `${UI_ICONS.mode} ${slot.name}`);
+  const box = drawPanel(buf, 52, 10, MOCHA_RGB.lavender, `${slot.name} · 模式设置`);
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
@@ -320,7 +323,7 @@ export function renderModeOverlay(buf: OptimizedBuffer, slot: TimerSlot, draft: 
 }
 
 export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId): void {
-  const box = drawPanel(buf, 42, 11, MOCHA_RGB.amber, `${UI_ICONS.sound} 提示音效`);
+  const box = drawPanel(buf, 42, 11, MOCHA_RGB.amber, "提示音效");
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 4;
@@ -347,23 +350,23 @@ export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId): voi
 }
 
 export function renderHelpOverlay(buf: OptimizedBuffer): void {
-  const box = drawPanel(buf, 46, 16, MOCHA_RGB.sky, `${UI_ICONS.help} 快捷键`);
+  const box = drawPanel(buf, 46, 16, MOCHA_RGB.sky, "快捷键");
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
   const lx = box.x + 3;
 
   const rows: Array<[string, string, RGB]> = [
-    [`${UI_ICONS.play} Space`, "开始 / 暂停", MOCHA_RGB.sky],
-    [`${UI_ICONS.resume} R`, "续接上次", MOCHA_RGB.mint],
-    [`${UI_ICONS.drawerClosed} Tab`, "展开 / 收起抽屉", MOCHA_RGB.teal],
+    ["Space", "开始 / 暂停", MOCHA_RGB.sky],
+    ["R", "续接上次", MOCHA_RGB.mint],
+    ["Tab", "展开 / 收起抽屉", MOCHA_RGB.teal],
     ["1 - 6", "切换 1~6 号框位", MOCHA_RGB.lavender],
-    [`${UI_ICONS.add} N / Enter`, "编辑 / 新建框位", MOCHA_RGB.sakura],
-    [`${UI_ICONS.mode} M`, "模式与倒计时长", MOCHA_RGB.lavender],
-    [`${UI_ICONS.scene} B`, "切换粒子场景", MOCHA_RGB.sky],
-    [`${UI_ICONS.cat} K`, "切换小猫毛色", MOCHA_RGB.peach],
-    [`${UI_ICONS.sound} A`, "切换完成音效", MOCHA_RGB.amber],
-    [`${UI_ICONS.check} C / X / D`, "完成 / 重置 / 清空", MOCHA_RGB.amber],
-    [`${UI_ICONS.stats} S / ${UI_ICONS.quit} Q`, "复盘 / 保存退出", MOCHA_RGB.rose],
+    ["N / Enter", "编辑 / 新建框位", MOCHA_RGB.sakura],
+    ["M", "模式与专注时长", MOCHA_RGB.lavender],
+    ["B", "切换像素场景", MOCHA_RGB.sky],
+    ["K", "切换小猫毛色 (含幽灵/樱花)", MOCHA_RGB.peach],
+    ["A", "设置提示音效", MOCHA_RGB.amber],
+    ["C / X / D", "完成 / 重置 / 清空", MOCHA_RGB.amber],
+    ["S / Q", "复盘 / 保存退出", MOCHA_RGB.rose],
   ];
 
   for (let i = 0; i < rows.length; i++) {

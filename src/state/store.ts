@@ -21,14 +21,8 @@ import type {
 export const DATA_VERSION = 3;
 export const SLOT_COUNT = 6;
 
-const VALID_SCENES = new Set<SceneId>([
-  "planet",
-  "sonar_sea",
-  "cyber_rain",
-  "spiral_nebula",
-  "ember_hearth",
-]);
-const VALID_COATS = new Set<CatCoat>(["calico", "void", "ginger", "odd_eye", "ghost", "sakura"]);
+const VALID_SCENES = new Set<SceneId>(["planet", "sakura_lake"]);
+const VALID_COATS = new Set<CatCoat>(["calico", "void", "ginger", "ghost", "sakura"]);
 const VALID_CHIMES = new Set<ChimeId>(["crystal", "marimba", "chime", "pulse", "mute"]);
 const VALID_MODES = new Set<TimerMode>(["flow", "countdown"]);
 const VALID_STATUSES = new Set<TimerStatus>(["idle", "running", "paused", "completed"]);
@@ -79,7 +73,7 @@ export function createDefaultSlots(now = Date.now()): Array<TimerSlot | null> {
   const slot0: TimerSlot = {
     id: randomUUID(),
     slotIndex: 0,
-    name: "深度专注",
+    name: "学习",
     emblem: "lotus",
     accent: "pink",
     mode: "countdown",
@@ -95,9 +89,9 @@ export function createDefaultSlots(now = Date.now()): Array<TimerSlot | null> {
   const slot1: TimerSlot = {
     id: randomUUID(),
     slotIndex: 1,
-    name: "自由心流",
-    emblem: "pinwheel",
-    accent: "mint",
+    name: "开发",
+    emblem: "diamond",
+    accent: "lavender",
     mode: "flow",
     targetSeconds: 45 * 60,
     elapsedSeconds: 0,

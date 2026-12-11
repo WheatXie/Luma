@@ -10,7 +10,7 @@ import { AtomicJsonStorage } from "../src/state/store.ts";
 import { PixelPet } from "../src/render/pet.ts";
 import { createSceneMap } from "../src/render/scenes/index.ts";
 import { HybridSurface } from "../src/render/surface.ts";
-import { SCENE_ORDER } from "../src/theme/palette.ts";
+import { SCENE_ORDER, SCENES } from "../src/theme/palette.ts";
 import type { CatCoat } from "../src/types.ts";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tempo-v3-test-"));
@@ -44,8 +44,8 @@ try {
   assert.equal(engine.getSlots().length, 6);
   assert.equal(engine.getPreferences().drawerOpen, false);
   assert.equal(engine.getPreferences().scene, "planet");
-  assert.ok(engine.getSlot(0) !== null);
-  assert.ok(engine.getSlot(1) !== null);
+  assert.equal(engine.getSlot(0)?.name, "学习");
+  assert.equal(engine.getSlot(1)?.name, "开发");
   assert.equal(engine.getSlot(2), null);
 
   // Create a 1-minute countdown in slot 2 while viewing slot 0
@@ -83,10 +83,11 @@ try {
   assert.equal(cellWidth(centerCells("周五", 8)), 8);
   assert.equal(cellWidth(padEndCells("樱瓣", 6)), 6);
 
-  // 5. HybridSurface + all 5 high-res scenes + all 6 PixelPet coats (incl. ghost wisps & sakura petals)
+  // 5. HybridSurface pure pixel canvas + both pixel-art scenes + all 5 PixelPet coats
   const surface = new HybridSurface();
   surface.resize(120, 36);
   const scenes = createSceneMap();
+  assert.deepEqual(SCENE_ORDER, ["planet", "sakura_lake"]);
   for (const id of SCENE_ORDER) {
     const sc = scenes[id];
     const ctx = {
@@ -102,11 +103,26 @@ try {
     sc.update(ctx);
     sc.render(surface, ctx);
   }
+  const beforeDim = surface.getCellBackground(60, 11);
   surface.softDimRadial(60, 11, 22, 6, 0.36);
-  const bgSample = surface.getCellBackground(60, 11);
-  assert.equal(bgSample.length, 3);
+  const afterDim = surface.getCellBackground(60, 11);
+  assert.equal(afterDim.length, 3);
+  assert.ok(afterDim[0] <= beforeDim[0]);
 
-  const coats: CatCoat[] = ["calico", "void", "ginger", "odd_eye", "ghost", "sakura"];
+  // Per-scene running vs idle palettes are distinct and harmonized
+  for (const id of SCENE_ORDER) {
+    const meta = SCENES[id];
+    assert.notDeepEqual(meta.runningA, meta.idleA);
+    assert.notDeepEqual(meta.runningB, meta.idleB);
+  }
+
+  // RGBA pixel sampling writes opaque background samples matching image dimensions
+  const rgbaOut = new Uint8Array(152 * 112 * 4);
+  surface.samplePixelRgba(8, 31, 11, 4, rgbaOut, 152, 112);
+  assert.equal(rgbaOut[3], 255);
+  assert.equal(rgbaOut[rgbaOut.length - 1], 255);
+
+  const coats: CatCoat[] = ["calico", "void", "ginger", "ghost", "sakura"];
   for (const coat of coats) {
     const pet = new PixelPet(coat);
     pet.update(0.2, {
@@ -117,10 +133,26 @@ try {
       justStarted: coat === "calico",
       cols: 120,
     });
+    const st = pet.getRenderState();
+    assert.equal(st.coat, coat);
     pet.render(surface, 35);
   }
 
-  console.log("ALL TEMPO V3 CORE, AUDIO, SCENE & PET TESTS PASSED!");
+  // 6. Legacy v3 preferences gracefully migrate to v4 defaults
+  const legacyPath = path.join(tmpDir, "legacy.json");
+  fs.writeFileSync(
+    legacyPath,
+    JSON.stringify({
+      version: 3,
+      preferences: { scene: "sonar_sea", catCoat: "odd_eye", chime: "crystal" },
+    }),
+    "utf8",
+  );
+  const migrated = new AtomicJsonStorage(legacyPath).load();
+  assert.equal(migrated.preferences.scene, "planet");
+  assert.equal(migrated.preferences.catCoat, "calico");
+
+  console.log("ALL TEMPO V4 CORE, AUDIO, PIXEL SCENE & PET TESTS PASSED!");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

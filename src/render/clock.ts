@@ -3,7 +3,6 @@
 import type { OptimizedBuffer } from "@opentui/core";
 import type { RGB } from "../types.ts";
 import { MOCHA_RGB, lerpRgb, scaleRgb, toRgba } from "../theme/palette.ts";
-import { UI_ICONS } from "../theme/icons.ts";
 
 /** Lightweight structural contract matching HybridSurface without importing surface.ts directly */
 export interface ClockSurfaceLike {
@@ -221,8 +220,8 @@ export function renderSeamlessClock(
   const totalW = measureClockWidth(timeStr, compact);
   const halfW = totalW / 2;
 
-  // Soften the live scene organically behind the digits — zero hard box or cutout
-  surface.softDimRadial(centerX, centerY, halfW + 8, clockH / 2 + 3, 0.34);
+  // Background softening is handled by `surface.softDimRadial(...)` before flushing,
+  // keeping getCellBackground(col, row) 100% consistent with the flushed canvas!
 
   const originX = Math.round(centerX - halfW);
   const originY = Math.round(centerY - clockH / 2);
@@ -314,7 +313,7 @@ export function renderSeamlessClock(
   }
 }
 
-/** Renders `✳ T E M P O` with a smooth pastel color-flow wave */
+/** Renders `T E M P O` with a smooth pastel color-flow wave */
 export function renderColorFlowBrand(
   buffer: OptimizedBuffer,
   x: number,
@@ -323,7 +322,7 @@ export function renderColorFlowBrand(
   bgRgb: RGB,
 ): void {
   if (y < 0 || y >= buffer.height) return;
-  const label = `${UI_ICONS.brand} T E M P O`;
+  const label = "T E M P O";
   const bgRgba = toRgba(bgRgb);
   const n = BRAND_PASTELS.length;
 

@@ -1,10 +1,11 @@
-/** Scene 1: 星海蓝球 (Planet) — 3D rotating aqua-mint planet rising in velvet space */
+/** Scene 1: 星海蓝球 (Crystal Blue Planet) — pure half-block luminous pixel art */
 
-import { MOCHA_RGB, lerpRgb } from "../../theme/palette.ts";
+import { MOCHA_RGB, hexToRgb, lerpRgb } from "../../theme/palette.ts";
 import type { RGB, SceneContext } from "../../types.ts";
 import {
   HybridSurface,
   type SparkParticle,
+  bayer4,
   clamp,
   fbmNoise,
   hash3,
@@ -13,69 +14,108 @@ import {
 } from "../surface.ts";
 import type { SceneAdapter } from "./index.ts";
 
-interface Star {
+interface PixelStar {
   nx: number;
   ny: number;
   phase: number;
   speed: number;
-  size: number;
-  isGlyph: boolean;
-  glyph: string;
+  isCross: boolean;
+  armLen: number;
   color: RGB;
 }
 
-interface Comet {
-  xNorm: number;
-  yNorm: number;
+interface ShootingStar {
+  xPx: number;
+  yPx: number;
   vx: number;
   vy: number;
+  length: number;
   life: number;
   maxLife: number;
   color: RGB;
-  trail: Array<{ x: number; y: number }>;
 }
+
+const SKY_TOP = hexToRgb("#0a0d19");
+const SKY_BOT = hexToRgb("#181e38");
+
+// 6-stop hue-shifted jewel palette for the crystal blue planet
+const PLANET_PALETTE: readonly RGB[] = [
+  hexToRgb("#102148"), // deep night abyss
+  hexToRgb("#1d4c8c"), // sapphire ocean
+  hexToRgb("#2996cf"), // cerulean glow
+  hexToRgb("#52e3e8"), // crystal cyan
+  hexToRgb("#b2ffea"), // luminous mint-ice
+  hexToRgb("#f2ffff"), // specular highlight
+];
 
 const STAR_PALETTE: readonly RGB[] = [
   MOCHA_RGB.text,
-  MOCHA_RGB.sky,
-  MOCHA_RGB.lavender,
-  MOCHA_RGB.cyan,
-  MOCHA_RGB.sakura,
   MOCHA_RGB.amber,
+  MOCHA_RGB.sky,
+  MOCHA_RGB.cyan,
+  MOCHA_RGB.lavender,
 ];
 
-const PLANET_GLYPHS = ["·", "+", "◦", "○", "◎", "◉"] as const;
-const DEEP_SPACE_BOT: RGB = [20, 25, 46];
-const DEEP_OCEAN: RGB = [28, 52, 92];
+function sampleCrystalRamp(val: number, px: number, py: number): RGB {
+  const scaled = clamp(val, 0, 0.999) * (PLANET_PALETTE.length - 1);
+  const idx = Math.floor(scaled);
+  const frac = scaled - idx;
+  const dithered = frac > bayer4(px, py) * 0.65 + 0.16 ? 1 : 0;
+  const smoothFrac = frac * 0.65 + dithered * 0.35;
+  return lerpRgb(PLANET_PALETTE[idx], PLANET_PALETTE[Math.min(PLANET_PALETTE.length - 1, idx + 1)], smoothFrac);
+}
 
 export class PlanetScene implements SceneAdapter {
-  private stars: Star[] = [];
-  private comets: Comet[] = [];
+  private stars: PixelStar[] = [];
+  private shootingStars: ShootingStar[] = [];
   private sparks: SparkParticle[] = [];
   private simTime = 0;
-  private rotAngle = 0;
+  private rotAngle = 0.4;
+  private shootCooldown = 1.4;
+  private sparkCooldown = 0.16;
   private lastBurstNonce = 0;
   private burstHandled = false;
-  private cometCooldown = 1.6;
 
   constructor() {
-    for (let i = 0; i < 165; i++) {
-      const r1 = hash3(i, 17, 3);
-      const r2 = hash3(i, 41, 9);
-      const r3 = hash3(i, 73, 19);
-      const isGlyph = i % 7 === 0;
-      const glyphs = ["·", "+", "×", "✦"];
+    for (let i = 0; i < 115; i++) {
+      const r1 = hash3(i, 19, 3);
+      const r2 = hash3(i, 43, 11);
+      const r3 = hash3(i, 79, 17);
+      const isCross = i % 15 === 0;
       this.stars.push({
         nx: r1,
-        ny: r2 * 0.88,
+        ny: r2 * 0.86,
         phase: r3 * Math.PI * 2,
-        speed: 1.1 + hash3(i, 97, 5) * 2.1,
-        size: hash3(i, 113, 11),
-        isGlyph,
-        glyph: glyphs[i % glyphs.length],
-        color: STAR_PALETTE[i % STAR_PALETTE.length],
+        speed: 1.0 + hash3(i, 103, 7) * 2.0,
+        isCross,
+        armLen: i % 30 === 0 ? 2 : 1,
+        color: isCross
+          ? i % 2 === 0
+            ? MOCHA_RGB.amber
+            : MOCHA_RGB.cyan
+          : STAR_PALETTE[i % STAR_PALETTE.length],
       });
     }
+
+    // Seed one graceful diagonal shooting star immediately for instant richness
+    this.shootingStars.push({
+      xPx: 0.72, // stored normalized until first update converts, or use normalized coords!
+      yPx: 0.16,
+      vx: -0.26,
+      vy: 0.11,
+      length: 11,
+      life: 0.45,
+      maxLife: 1.9,
+      color: MOCHA_RGB.cyan,
+    });
+  }
+
+  private getPlanetGeometry(cols: number, rows: number) {
+    const pRows = rows * 2;
+    const radius = clamp(Math.min(pRows * 0.45, cols * 0.25), 12, 42);
+    const cx = cols * 0.5;
+    const cy = pRows + radius * 0.24;
+    return { pRows, radius, cx, cy };
   }
 
   public onBurst(cols: number, rows: number): void {
@@ -84,37 +124,29 @@ export class PlanetScene implements SceneAdapter {
   }
 
   private spawnBurst(cols: number, rows: number): void {
-    const r = Math.max(12, Math.min(rows * 0.72, cols * 0.25));
-    const cx = cols * 0.5;
-    const cy = rows + r * 0.35;
-    const bxCenter = cx * 2;
-    const byCenter = cy * 4;
-    const br = r * 4;
-
+    const { radius, cx, cy } = this.getPlanetGeometry(cols, rows);
     for (let i = 0; i < 28; i++) {
-      const ang = -Math.PI * 0.88 + (i / 27) * Math.PI * 0.76 + (Math.random() - 0.5) * 0.08;
-      const speed = 22 + Math.random() * 36;
-      const ox = bxCenter + Math.cos(ang) * br * 0.96;
-      const oy = byCenter + Math.sin(ang) * br * 0.96;
+      const ang = -Math.PI * 0.86 + (i / 27) * Math.PI * 0.72 + (Math.random() - 0.5) * 0.08;
+      const speed = 10 + Math.random() * 18;
       this.sparks.push({
-        bx: ox,
-        by: oy,
+        px: cx + Math.cos(ang) * radius * 0.98,
+        py: cy + Math.sin(ang) * radius * 0.98,
         vx: Math.cos(ang) * speed,
-        vy: Math.sin(ang) * speed - 6,
+        vy: Math.sin(ang) * speed - 4,
         life: 0,
-        maxLife: 0.75 + Math.random() * 0.65,
+        maxLife: 0.85 + Math.random() * 0.65,
         colorA: MOCHA_RGB.text,
         colorB: i % 2 === 0 ? MOCHA_RGB.cyan : MOCHA_RGB.mint,
-        radius: Math.random() > 0.6 ? 1.1 : 0.6,
+        hasGlow: i % 3 === 0,
       });
     }
   }
 
   public update(ctx: SceneContext): void {
     const dt = Math.min(ctx.dt, 0.1);
-    const motion = ctx.isRunning ? 1.0 + ctx.progress * 0.25 : ctx.isPaused ? 0.2 : 0.55;
+    const motion = ctx.isRunning ? 1.0 + ctx.progress * 0.25 : ctx.isPaused ? 0.22 : 0.58;
     this.simTime += dt * motion;
-    this.rotAngle += dt * motion * 0.24;
+    this.rotAngle += dt * motion * 0.22;
 
     if (ctx.burstNonce !== this.lastBurstNonce) {
       if (!this.burstHandled && ctx.burstNonce > this.lastBurstNonce) {
@@ -124,227 +156,170 @@ export class PlanetScene implements SceneAdapter {
     }
     this.burstHandled = false;
 
-    // Spawn gliding horizon comets
-    this.cometCooldown -= dt * motion;
-    if (this.cometCooldown <= 0 && this.comets.length < 3) {
-      const fromLeft = Math.random() > 0.4;
-      this.comets.push({
-        xNorm: fromLeft ? -0.05 : 1.05,
-        yNorm: 0.1 + Math.random() * 0.34,
-        vx: (fromLeft ? 1 : -1) * (0.28 + Math.random() * 0.16),
-        vy: 0.03 + Math.random() * 0.05,
+    // Shooting stars (pure normalized screen trajectories -> 100% pixel-aligned in render!)
+    this.shootCooldown -= dt * motion;
+    if (this.shootCooldown <= 0 && this.shootingStars.length < 2) {
+      const fromRight = Math.random() > 0.35;
+      this.shootingStars.push({
+        xPx: fromRight ? 0.62 + Math.random() * 0.34 : 0.06 + Math.random() * 0.34,
+        yPx: 0.08 + Math.random() * 0.26,
+        vx: (fromRight ? -1 : 1) * (0.24 + Math.random() * 0.12),
+        vy: 0.09 + Math.random() * 0.05,
+        length: 9 + Math.random() * 6,
         life: 0,
-        maxLife: 2.6 + Math.random() * 1.4,
-        color: Math.random() > 0.5 ? MOCHA_RGB.cyan : MOCHA_RGB.lavender,
-        trail: [],
+        maxLife: 1.45 + Math.random() * 0.85,
+        color: Math.random() > 0.45 ? MOCHA_RGB.cyan : MOCHA_RGB.lavender,
       });
-      this.cometCooldown = ctx.isRunning ? 2.4 + Math.random() * 2.2 : 4.5 + Math.random() * 3.0;
+      this.shootCooldown = ctx.isRunning ? 2.6 + Math.random() * 2.2 : 4.2 + Math.random() * 2.8;
     }
 
-    for (let i = this.comets.length - 1; i >= 0; i--) {
-      const c = this.comets[i];
-      c.life += dt * motion;
-      c.xNorm += c.vx * dt * motion;
-      c.yNorm += c.vy * dt * motion;
-      c.trail.unshift({ x: c.xNorm, y: c.yNorm });
-      if (c.trail.length > 16) c.trail.pop();
-      if (c.life >= c.maxLife || c.xNorm < -0.15 || c.xNorm > 1.15) {
-        this.comets.splice(i, 1);
+    for (let i = this.shootingStars.length - 1; i >= 0; i--) {
+      const st = this.shootingStars[i];
+      st.life += dt * motion;
+      st.xPx += st.vx * dt * motion;
+      st.yPx += st.vy * dt * motion;
+      if (st.life >= st.maxLife || st.xPx < -0.2 || st.xPx > 1.2 || st.yPx > 0.85) {
+        this.shootingStars.splice(i, 1);
       }
     }
 
-    // Step spark lifetime in render via stepAndRenderSparks; nothing extra needed here
+    // Gentle luminous rim sparks rising from the horizon arc
+    this.sparkCooldown -= dt * motion;
+    if (this.sparkCooldown <= 0 && this.sparks.length < 22) {
+      const { radius, cx, cy } = this.getPlanetGeometry(ctx.cols, ctx.rows);
+      const ang = -Math.PI * 0.8 + Math.random() * Math.PI * 0.6;
+      this.sparks.push({
+        px: cx + Math.cos(ang) * (radius + 0.5),
+        py: cy + Math.sin(ang) * (radius + 0.5),
+        vx: Math.cos(ang) * (1.8 + Math.random() * 3.0),
+        vy: Math.sin(ang) * (1.8 + Math.random() * 3.0) - 2.2,
+        life: 0,
+        maxLife: 1.0 + Math.random() * 0.9,
+        colorA: MOCHA_RGB.text,
+        colorB: Math.random() > 0.4 ? MOCHA_RGB.mint : MOCHA_RGB.sky,
+        hasGlow: Math.random() > 0.55,
+      });
+      this.sparkCooldown = ctx.isRunning ? 0.12 : 0.28;
+    }
   }
 
   public render(surface: HybridSurface, ctx: SceneContext): void {
     const { cols, rows } = ctx;
     if (cols <= 0 || rows <= 0) return;
 
-    const pulse = ctx.isRunning ? 1.05 : ctx.isPaused ? 0.78 : 0.92;
-    surface.fillBgGradientY(MOCHA_RGB.crust, DEEP_SPACE_BOT);
+    const { pRows, radius, cx, cy } = this.getPlanetGeometry(cols, rows);
+    const pulse = ctx.isRunning ? 1.06 : ctx.isPaused ? 0.8 : 0.94;
 
-    // Subtle deep-space nebula clouds
-    surface.addBgGlow(cols * 0.2, rows * 0.24, cols * 0.32, rows * 0.34, MOCHA_RGB.sapphire, 0.1 * pulse);
-    surface.addBgGlow(cols * 0.82, rows * 0.22, cols * 0.28, rows * 0.3, MOCHA_RGB.lavender, 0.08 * pulse);
+    // 1. Deep velvet night-sky vertical pixel gradient
+    surface.fillPixelGradientY(SKY_TOP, SKY_BOT);
+    surface.addPixelGlow(cols * 0.22, pRows * 0.26, cols * 0.34, pRows * 0.32, hexToRgb("#1e3266"), 0.18 * pulse);
+    surface.addPixelGlow(cols * 0.8, pRows * 0.22, cols * 0.3, pRows * 0.28, hexToRgb("#29224d"), 0.14 * pulse);
 
-    // Rising planet geometry (aspect-corrected for ~2:1 terminal cells)
-    const r = Math.max(12, Math.min(rows * 0.72, cols * 0.25));
-    const cx = cols * 0.5;
-    const cy = rows + r * 0.35;
-    const rx = r * 2.04;
-    const ry = r;
+    // 2. Smooth aqua-mint crystal atmosphere halo behind the planet
+    surface.addPixelGlow(cx, cy, radius * 1.56, radius * 1.56, hexToRgb("#2fd4e6"), 0.24 * pulse);
+    surface.addPixelGlow(cx, cy, radius * 1.24, radius * 1.24, hexToRgb("#7cf5f0"), 0.22 * pulse);
 
-    // Outer luminous cyan-mint atmospheric halo
-    surface.addBgGlow(cx, cy, rx * 1.5, ry * 1.5, MOCHA_RGB.cyan, 0.22 * pulse);
-    surface.addBgGlow(cx, cy, rx * 1.18, ry * 1.18, MOCHA_RGB.mint, 0.2 * pulse);
-
-    // Starfield (Braille pinpoint stars + twinkling luminous glyph stars)
-    const maxBx = cols * 2;
-    const maxBy = rows * 4;
+    // 3. Pure pixel starfield (1x1 stars + crisp 4-point pixel cross glints)
     for (let i = 0; i < this.stars.length; i++) {
       const s = this.stars[i];
-      const sc = s.nx * cols;
-      const sr = s.ny * rows;
-      // Skip stars occluded behind planet disc
-      const pnx = (sc - cx) / rx;
-      const pny = (sr - cy) / ry;
-      if (pnx * pnx + pny * pny <= 1.02) continue;
+      const px = s.nx * cols;
+      const py = s.ny * pRows;
+      const dnx = (px - cx) / (radius * 1.04);
+      const dny = (py - cy) / (radius * 1.04);
+      if (dnx * dnx + dny * dny <= 1.0) continue;
 
-      const tw = 0.45 + 0.55 * Math.sin(this.simTime * s.speed + s.phase);
-      const bg = surface.getCellBackground(sc, sr);
-      if (s.isGlyph && tw > 0.35) {
-        surface.plotGlyph(sc, sr, s.glyph, s.color, 0.35 + tw * 0.55);
+      const tw = 0.38 + 0.62 * Math.sin(this.simTime * s.speed + s.phase);
+      if (s.isCross) {
+        if (tw > 0.42) {
+          surface.drawStarCross(px, py, s.armLen, MOCHA_RGB.text, s.color, 0.35 + tw * 0.62);
+        } else {
+          surface.plotPixel(px, py, s.color, 0.5);
+        }
       } else {
-        const starRgb = lerpRgb(bg, s.color, 0.3 + tw * 0.7);
-        surface.plotBraille(s.nx * maxBx, s.ny * maxBy, starRgb, 0.6 + tw * 0.6);
+        surface.plotPixel(px, py, s.color, 0.25 + tw * 0.72);
       }
     }
 
-    // Gliding comet arcs skimming above the horizon
-    for (const comet of this.comets) {
-      const ageT = comet.life / comet.maxLife;
-      const fade = Math.sin(ageT * Math.PI);
-      for (let k = 0; k < comet.trail.length - 1; k++) {
-        const p0 = comet.trail[k];
-        const p1 = comet.trail[k + 1];
-        const segFade = fade * (1 - k / comet.trail.length);
-        const segColor = lerpRgb(MOCHA_RGB.text, comet.color, k / comet.trail.length);
-        const bg = surface.getCellBackground(p0.x * cols, p0.y * rows);
-        surface.brailleLine(
-          p0.x * maxBx,
-          p0.y * maxBy,
-          p1.x * maxBx,
-          p1.y * maxBy,
-          lerpRgb(bg, segColor, segFade),
-          segFade * 1.2,
-        );
-      }
-      const hx = comet.xNorm * cols;
-      const hy = comet.yNorm * rows;
-      surface.addBgGlow(hx, hy, 4, 2, comet.color, 0.28 * fade);
-      surface.plotGlyph(hx, hy, "✦", MOCHA_RGB.text, 0.85 * fade);
+    // 4. 100% pixel-aligned diagonal shooting stars (drawPixelLine streak + 1px bright head)
+    for (const st of this.shootingStars) {
+      const ageT = st.life / st.maxLife;
+      const fade = Math.sin(clamp(ageT, 0, 1) * Math.PI);
+      if (fade <= 0.04) continue;
+
+      const hx = st.xPx * cols;
+      const hy = st.yPx * pRows;
+      const speedNorm = Math.hypot(st.vx * cols, st.vy * pRows) || 1;
+      const dirX = (st.vx * cols) / speedNorm;
+      const dirY = (st.vy * pRows) / speedNorm;
+      const tx = hx - dirX * st.length;
+      const ty = hy - dirY * st.length;
+
+      surface.drawPixelLine(hx, hy, tx, ty, MOCHA_RGB.text, st.color, fade * 0.96, 0);
+      const headSoft = fade * 0.36;
+      surface.plotPixel(hx - 1, hy, st.color, headSoft);
+      surface.plotPixel(hx + 1, hy, st.color, headSoft);
+      surface.plotPixel(hx, hy - 1, st.color, headSoft);
+      surface.plotPixel(hx, hy + 1, st.color, headSoft);
+      surface.plotPixel(hx, hy, MOCHA_RGB.text, fade);
     }
 
-    // Back half of orbital Braille ring (behind upper planet arc)
-    const ringRxBx = rx * 2.55;
-    const ringRyBx = ry * 1.35;
-    const tilt = -0.22;
-    const cosT = Math.cos(tilt);
-    const sinT = Math.sin(tilt);
-    const orbSegments = 140;
-    for (let i = 0; i < orbSegments; i++) {
-      const theta = (i / orbSegments) * Math.PI * 2 + this.simTime * 0.08;
-      const ex = Math.cos(theta) * ringRxBx;
-      const ey = Math.sin(theta) * ringRyBx;
-      const rxDot = ex * cosT - ey * sinT;
-      const ryDot = ex * sinT + ey * cosT;
-      const bx = cx * 2 + rxDot;
-      const by = (cy - ry * 0.35) * 4 + ryDot;
-      const col = bx * 0.5;
-      const row = by * 0.25;
-      if (row < 0 || row >= rows || col < 0 || col >= cols) continue;
+    // 5. Crystal Blue Pixel Planet (pure half-block pixels with 3D lighting, Bayer dithering & crisp rim)
+    const lx = -0.44;
+    const ly = -0.56;
+    const lz = 0.70;
+    const minX = Math.max(0, Math.floor(cx - radius - 1));
+    const maxX = Math.min(cols - 1, Math.ceil(cx + radius + 1));
+    const minY = Math.max(0, Math.floor(cy - radius - 1));
+    const maxY = pRows - 1;
 
-      const pnx = (col - cx) / rx;
-      const pny = (row - cy) / ry;
-      const inPlanet = pnx * pnx + pny * pny < 0.99;
-      const isFront = Math.sin(theta) > 0;
-      if (inPlanet && !isFront) continue;
+    for (let py = minY; py <= maxY; py++) {
+      const ny = (py - cy) / radius;
+      const ny2 = ny * ny;
+      if (ny2 > 1.03) continue;
 
-      const sparkle = 0.5 + 0.5 * Math.sin(theta * 7 - this.simTime * 3.0);
-      if (i % 2 === 0 || sparkle > 0.72) {
-        const ringColor = lerpRgb(MOCHA_RGB.lavender, MOCHA_RGB.cyan, sparkle);
-        const bg = surface.getCellBackground(col, row);
-        surface.plotBraille(bx, by, lerpRgb(bg, ringColor, 0.45 + sparkle * 0.55), 0.9);
-        if (i % 18 === 0 && sparkle > 0.55) {
-          surface.plotGlyph(col, row, sparkle > 0.82 ? "✦" : "·", MOCHA_RGB.text, 0.65 * sparkle);
-        }
-      }
-    }
-
-    // 3D-projected rotating planet sphere (bg lighting + Braille crisp limb + luminous surface glyphs)
-    const lx = -0.45;
-    const ly = -0.55;
-    const lz = 0.7;
-    const minC = Math.max(0, Math.floor(cx - rx - 1));
-    const maxC = Math.min(cols - 1, Math.ceil(cx + rx + 1));
-    const minR = Math.max(0, Math.floor(cy - ry - 1));
-    const maxR = rows - 1;
-
-    for (let row = minR; row <= maxR; row++) {
-      for (let col = minC; col <= maxC; col++) {
-        const nx = (col - cx) / rx;
-        const ny = (row - cy) / ry;
-        const d2 = nx * nx + ny * ny;
-
-        // Crisp 2x4 Braille sub-pixel limb & surface shoreline micro-details
-        for (let sy = 0; sy < 4; sy++) {
-          for (let sx = 0; sx < 2; sx++) {
-            const subCol = col + (sx - 0.25) * 0.5;
-            const subRow = row + (sy - 1.5) * 0.25;
-            const snx = (subCol - cx) / rx;
-            const sny = (subRow - cy) / ry;
-            const sd2 = snx * snx + sny * sny;
-            if (sd2 <= 1.0 && sd2 >= 0.89) {
-              const snz = Math.sqrt(Math.max(0, 1 - sd2));
-              const sDiff = Math.max(0, snx * lx + sny * ly + snz * lz);
-              const limbColor = lerpRgb(MOCHA_RGB.sky, MOCHA_RGB.text, 0.35 + sDiff * 0.65);
-              surface.plotBraille(col * 2 + sx, row * 4 + sy, limbColor, 1.25);
-            }
-          }
-        }
-
+      for (let px = minX; px <= maxX; px++) {
+        const nx = (px - cx) / radius;
+        const d2 = nx * nx + ny2;
         if (d2 > 1.0) continue;
 
-        const nz = Math.sqrt(1 - d2);
+        const nz = Math.sqrt(Math.max(0, 1 - d2));
         const diffuse = Math.max(0, nx * lx + ny * ly + nz * lz);
-        const fresnel = Math.pow(1 - nz, 2.3);
+        const fresnel = Math.pow(1 - nz, 2.15);
 
-        // Spherical 3D coordinates for seamless rotating continents & cloud bands
+        // 3D spherical rotation for crystalline continents & swirling aqua clouds
         const lat = Math.asin(clamp(ny, -1, 1));
         const lon = Math.atan2(nx, nz) + this.rotAngle;
-        const px = Math.cos(lat) * Math.cos(lon);
-        const py = Math.sin(lat);
-        const pz = Math.cos(lat) * Math.sin(lon);
+        const sx = Math.cos(lat) * Math.cos(lon);
+        const sy = Math.sin(lat);
+        const sz = Math.cos(lat) * Math.sin(lon);
 
-        const continent = fbmNoise(px * 2.1 + 3.1, py * 2.1, pz * 2.1 + 1.7, 3);
-        const clouds = smoothNoise(lon * 1.5 - this.simTime * 0.14, lat * 4.2, this.simTime * 0.08);
-        const isLand = continent > 0.06;
-        const isCloud = clouds > 0.36;
+        const continent = fbmNoise(sx * 2.15 + 2.7, sy * 2.15, sz * 2.15 + 1.4, 3);
+        const clouds = smoothNoise(lon * 1.45 - this.simTime * 0.13, lat * 3.8, this.simTime * 0.08);
+        const spec = Math.pow(Math.max(0, nz * 0.78 - nx * 0.42 - ny * 0.46), 7.5);
 
-        // Ambient planet surface color in bgRgb
-        let surfaceRgb = lerpRgb(DEEP_OCEAN, MOCHA_RGB.sapphire, 0.25 + diffuse * 0.65);
-        if (isLand) {
-          surfaceRgb = lerpRgb(surfaceRgb, MOCHA_RGB.teal, 0.45 + diffuse * 0.45);
+        let shade = 0.10 + diffuse * 0.46 + fresnel * 0.38 + spec * 0.42;
+        if (continent > 0.05) {
+          shade += (continent - 0.05) * 0.72 + 0.10;
         }
-        if (isCloud) {
-          surfaceRgb = lerpRgb(surfaceRgb, MOCHA_RGB.mint, 0.35 + diffuse * 0.35);
+        if (clouds > 0.34) {
+          shade += (clouds - 0.34) * 0.55;
         }
-        surfaceRgb = lerpRgb(surfaceRgb, MOCHA_RGB.cyan, fresnel * 0.68);
-        surface.blendBg(col, row, surfaceRgb, 0.72);
 
-        // Luminous surface glyph shader modulated by 3D normal, continents & clouds
-        const lum = clamp(diffuse * 0.62 + fresnel * 0.58 + (isLand ? 0.18 : 0) + (isCloud ? 0.24 : 0), 0, 1);
-        if (lum > 0.14) {
-          const gIdx = Math.min(PLANET_GLYPHS.length - 1, Math.floor(lum * PLANET_GLYPHS.length));
-          let gColor = isCloud
-            ? lerpRgb(MOCHA_RGB.mint, MOCHA_RGB.text, diffuse * 0.7 + fresnel * 0.3)
-            : isLand
-              ? lerpRgb(MOCHA_RGB.teal, MOCHA_RGB.mint, diffuse * 0.8 + fresnel * 0.2)
-              : lerpRgb(MOCHA_RGB.sapphire, MOCHA_RGB.cyan, diffuse * 0.75 + fresnel * 0.4);
-          if (fresnel > 0.55) {
-            gColor = lerpRgb(gColor, MOCHA_RGB.text, (fresnel - 0.55) * 1.5);
-          }
-          surface.plotGlyph(col, row, PLANET_GLYPHS[gIdx], gColor, 0.28 + lum * 0.65);
-        } else {
-          // Shadow hemisphere gets sparse Braille continent outlines for fine depth
-          if (isLand && hash3(col, row, 7) > 0.55) {
-            surface.plotBraille(col * 2 + 1, row * 4 + 2, MOCHA_RGB.sapphire, 0.75);
-          }
+        // Crisp glowing crystal rim anti-aliasing along the outer 1px perimeter
+        const distFromEdge = 1 - Math.sqrt(d2);
+        const edgeGlow = distFromEdge < 0.07 ? (0.07 - distFromEdge) / 0.07 : 0;
+        shade = clamp(shade + edgeGlow * (0.28 + diffuse * 0.35), 0.02, 0.99);
+
+        let rgb = sampleCrystalRamp(shade, px, py);
+        if (edgeGlow > 0.25 && diffuse > 0.2) {
+          rgb = lerpRgb(rgb, PLANET_PALETTE[5], edgeGlow * diffuse * 0.55);
         }
+
+        surface.plotPixel(px, py, rgb, 1);
       }
     }
 
-    // Burst sparks along horizon
-    stepAndRenderSparks(this.sparks, surface, Math.min(ctx.dt, 0.05), 14, 1.4);
+    // 6. Floating pixel sparks rising from the rim (above planet)
+    stepAndRenderSparks(this.sparks, surface, Math.min(ctx.dt, 0.05), 3.6, 0.85);
   }
 }
