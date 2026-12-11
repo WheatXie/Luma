@@ -449,7 +449,7 @@ export function renderChimeOverlay(buf: OptimizedBuffer, selected: ChimeId): voi
   drawCentered(buf, "↑↓ 切换试听 · Enter / Esc 确定", box.x + box.w / 2, box.y + box.h - 2, MOCHA_RGB.muted, bg);
 }
 
-export function renderHelpOverlay(buf: OptimizedBuffer): void {
+export function renderHelpOverlay(buf: OptimizedBuffer, drawerOpen: boolean): void {
   const box = drawPanel(buf, 46, 16, MOCHA_RGB.sky, "快捷键");
   const bg = MOCHA_RGB.surface;
   const bgRgba = toRgba(bg);
@@ -465,9 +465,9 @@ export function renderHelpOverlay(buf: OptimizedBuffer): void {
     ["B", "切换像素场景", MOCHA_RGB.sky],
     ["K", "切换小猫毛色 (含幽灵/樱花)", MOCHA_RGB.peach],
     ["A", "设置提示音效", MOCHA_RGB.amber],
-    ["C / X / D", "完成 / 重置 / 清空", MOCHA_RGB.amber],
     ["S / Q", "复盘 / 保存退出", MOCHA_RGB.rose],
   ];
+  if (drawerOpen) rows.push(["C / X / D", "完成 / 重置 / 删除", MOCHA_RGB.amber]);
 
   for (let i = 0; i < rows.length; i++) {
     const [key, desc, col] = rows[i];

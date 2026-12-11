@@ -199,7 +199,13 @@ export class SlotDrawer {
     }
     const ruleY = drawerTop + 2;
     if (ruleY < drawerTop + panelH - 1) {
-      buf.drawText("─".repeat(innerW), innerL, ruleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
+      const actions = "C 完成 X 重置 D 删除";
+      if (opts.isOpen && cellWidth(actions) <= innerW) {
+        const x = innerL + Math.floor((innerW - cellWidth(actions)) / 2);
+        buf.drawText(actions, x, ruleY, toRgba(MOCHA_RGB.muted), panelBgRgba);
+      } else {
+        buf.drawText("─".repeat(innerW), innerL, ruleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
+      }
     }
 
     // 6 strictly aligned slot rows (identical left rails across occupied & empty slots!)
@@ -306,7 +312,7 @@ export class SlotDrawer {
       const footRuleY = drawerTop + panelH - 3;
       const footTextY = drawerTop + panelH - 2;
       buf.drawText("─".repeat(innerW), innerL, footRuleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
-      const footHint = "Enter 编辑 · D/⌫ 删除";
+      const footHint = "Enter 编辑";
       const fx = innerL + Math.max(1, Math.floor((innerW - cellWidth(footHint)) / 2));
       buf.drawText(footHint, fx, footTextY, toRgba(MOCHA_RGB.muted), panelBgRgba);
     }

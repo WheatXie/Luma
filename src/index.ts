@@ -616,6 +616,14 @@ async function main(): Promise<void> {
       return;
     }
 
+    const isDelete = key.name === "d" || key.name === "backspace" || key.name === "delete";
+    if (
+      (key.name === "c" || key.name === "x" || isDelete) &&
+      (!engine.getPreferences().drawerOpen || !engine.getSlot(drawerCursor) || isKeyRepeat(key))
+    ) {
+      return;
+    }
+
     if (key.name === "c") {
       const active = engine.getActiveSlot();
       if (!active) return;
@@ -637,7 +645,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (key.name === "d" || key.name === "backspace" || key.name === "delete") {
+    if (isDelete) {
       if (engine.clearSlot(drawerCursor)) {
         drawerCursor = engine.getActiveIndex();
         schedulePersist(true);
@@ -671,7 +679,7 @@ async function main(): Promise<void> {
     } else if (overlay === "chime") {
       renderChimeOverlay(fb, engine.getPreferences().chime);
     } else if (overlay === "help") {
-      renderHelpOverlay(fb);
+      renderHelpOverlay(fb, engine.getPreferences().drawerOpen);
     }
     overlayDirty = false;
   };
