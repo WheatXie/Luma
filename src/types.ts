@@ -8,7 +8,7 @@ export type TimerMode = "flow" | "countdown";
 
 export type TimerStatus = "idle" | "running" | "paused" | "completed";
 
-export type SceneId = "planet" | "sakura_lake";
+export type SceneId = "planet" | "sakura_lake" | "forest_campfire" | "silver_tide" | "rainy_night";
 
 export type CatCoat = "calico" | "void" | "ginger" | "ghost" | "sakura";
 

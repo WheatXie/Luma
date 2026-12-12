@@ -95,11 +95,11 @@ try {
   assert.equal(cellWidth(centerCells("周五", 8)), 8);
   assert.equal(cellWidth(padEndCells("樱瓣", 6)), 6);
 
-  // 5. HybridSurface pure pixel canvas + both pixel-art scenes + all 5 PixelPet coats
+  // 5. HybridSurface pure pixel canvas + all 5 pixel-art scenes + all 5 PixelPet coats
   const surface = new HybridSurface();
   surface.resize(120, 36);
   const scenes = createSceneMap();
-  assert.deepEqual(SCENE_ORDER, ["planet", "sakura_lake"]);
+  assert.deepEqual(SCENE_ORDER, ["planet", "sakura_lake", "forest_campfire", "silver_tide", "rainy_night"]);
   for (const id of SCENE_ORDER) {
     const sc = scenes[id];
     const ctx = {
@@ -111,8 +111,11 @@ try {
       isPaused: false,
       progress: 0.45,
     };
+    sc.onBurst?.(120, 36);
     sc.update(ctx);
     sc.render(surface, ctx);
+    assert.ok(getMessages("zh").scenes[id].length > 0);
+    assert.ok(getMessages("en").scenes[id].length > 0);
   }
   const beforeDim = surface.getCellBackground(60, 11);
   surface.softDimRadial(60, 11, 22, 6, 0.36);

@@ -121,11 +121,44 @@ export const SCENES: Record<SceneId, SceneMeta> = {
     idleA: hexToRgb("#9c7fb0"),    // dusk plum-lavender
     idleB: hexToRgb("#7d7aad"),    // misty twilight indigo
   },
+  forest_campfire: {
+    id: "forest_campfire",
+    icon: "󰈸",
+    accentA: hexToRgb("#ffd88a"),
+    accentB: hexToRgb("#ff965e"),
+    runningA: hexToRgb("#ffd88a"), // warm honey firelight
+    runningB: hexToRgb("#ff965e"), // toasted ember peach
+    idleA: hexToRgb("#b89074"),    // cozy hearth wood
+    idleB: hexToRgb("#7b968c"),    // calm pine mist
+  },
+  silver_tide: {
+    id: "silver_tide",
+    icon: "󰖔",
+    accentA: hexToRgb("#edf6ff"),
+    accentB: hexToRgb("#38f2ff"),
+    runningA: hexToRgb("#edf6ff"), // pure silver moonlight
+    runningB: hexToRgb("#38f2ff"), // electric bioluminescent blue
+    idleA: hexToRgb("#7f9ac4"),    // melancholic lunar steel
+    idleB: hexToRgb("#4f6c99"),    // deep midnight slate
+  },
+  rainy_night: {
+    id: "rainy_night",
+    icon: "󰖗",
+    accentA: hexToRgb("#a8d8ff"),
+    accentB: hexToRgb("#ffd28e"),
+    runningA: hexToRgb("#a8d8ff"), // rainlit silver-blue
+    runningB: hexToRgb("#ffd28e"), // warm late-night window gold
+    idleA: hexToRgb("#7b8cb3"),    // misty rain slate
+    idleB: hexToRgb("#a69180"),    // muted warm amber
+  },
 };
 
 export const SCENE_ORDER: readonly SceneId[] = [
   "planet",
   "sakura_lake",
+  "forest_campfire",
+  "silver_tide",
+  "rainy_night",
 ];
 
 /** Critically-damped / slightly underdamped spring for smooth fluid drawer & UI transitions */

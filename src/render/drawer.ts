@@ -149,11 +149,10 @@ export class SlotDrawer {
 
     this.hideKittyTab();
 
-    // Snug floating hairline-rounded drawer card hugging all 6 slots + crisp action footer
+    // Snug floating hairline-rounded drawer card hugging all 6 slots + clean 2-row action legend
     const panelW = Math.min(curW, Math.max(10, buf.width - 6));
-    const cardH = availH >= 24 ? 3 : 2;
-    const showFooter = availH >= 20;
-    const footerRows = showFooter ? 2 : 0; // 1 hairline divider + 1 quiet action hint row
+    const cardH = availH >= 26 ? 3 : 2;
+    const footerRows = availH >= 22 ? 3 : availH >= 20 ? 2 : 0; // 1 hairline divider + 2 balanced action rows (or 1 on compact)
     const innerContentH = 2 + 6 * cardH - (cardH === 3 ? 1 : 0) + footerRows;
     const panelH = Math.min(availH, innerContentH + 2);
     const centeredTop = Math.max(opts.topY + 1, opts.topY + Math.floor((availH - panelH) / 2));
@@ -190,14 +189,7 @@ export class SlotDrawer {
     }
     const ruleY = drawerTop + 2;
     if (ruleY < drawerTop + panelH - 1) {
-      const copy = messages.drawer;
-      const actions = cellWidth(copy.actions) <= innerW ? copy.actions : copy.actionsShort;
-      if (opts.isOpen && cellWidth(actions) <= innerW) {
-        const x = innerL + Math.floor((innerW - cellWidth(actions)) / 2);
-        buf.drawText(actions, x, ruleY, toRgba(MOCHA_RGB.muted), panelBgRgba);
-      } else {
-        buf.drawText("─".repeat(innerW), innerL, ruleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
-      }
+      buf.drawText("─".repeat(innerW), innerL, ruleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
     }
 
     // 6 strictly aligned slot rows (identical left rails across occupied & empty slots!)
@@ -301,13 +293,42 @@ export class SlotDrawer {
       }
     }
 
-    if (showFooter && innerW >= 20) {
-      const footRuleY = drawerTop + panelH - 3;
-      const footTextY = drawerTop + panelH - 2;
+    if (footerRows > 0 && innerW >= 20) {
+      const copy = messages.drawer;
+      const footRuleY = drawerTop + panelH - 1 - footerRows;
       buf.drawText("─".repeat(innerW), innerL, footRuleY, toRgba(DRAWER_DIVIDER), panelBgRgba);
-      const footHint = messages.drawer.edit;
-      const fx = innerL + Math.max(1, Math.floor((innerW - cellWidth(footHint)) / 2));
-      buf.drawText(footHint, fx, footTextY, toRgba(MOCHA_RGB.muted), panelBgRgba);
+
+      const drawKeyHint = (x: number, y: number, key: string, label: string) => {
+        buf.drawText(key, x, y, toRgba(MOCHA_RGB.subtext), panelBgRgba);
+        buf.drawText(` ${label}`, x + cellWidth(key), y, toRgba(MOCHA_RGB.muted), panelBgRgba);
+      };
+
+      const leftX = innerL + 2;
+      const rightEdge = PANEL_X + panelW - 2;
+      const footY1 = footRuleY + 1;
+
+      if (footerRows >= 3) {
+        const footY2 = footRuleY + 2;
+        const doneW = cellWidth(copy.doneKey) + 1 + cellWidth(copy.doneLabel);
+        const delW = cellWidth(copy.deleteKey) + 1 + cellWidth(copy.deleteLabel);
+        const editW = cellWidth(copy.editKey) + 1 + cellWidth(copy.editLabel);
+        const resetW = cellWidth(copy.resetKey) + 1 + cellWidth(copy.resetLabel);
+        const rightColW = Math.max(doneW, delW);
+        const rightX = Math.max(leftX + Math.max(editW, resetW) + 2, rightEdge - rightColW);
+
+        drawKeyHint(leftX, footY1, copy.editKey, copy.editLabel);
+        if (rightX + doneW <= innerL + innerW) {
+          drawKeyHint(rightX, footY1, copy.doneKey, copy.doneLabel);
+        }
+        drawKeyHint(leftX, footY2, copy.resetKey, copy.resetLabel);
+        if (rightX + delW <= innerL + innerW) {
+          drawKeyHint(rightX, footY2, copy.deleteKey, copy.deleteLabel);
+        }
+      } else {
+        const hintW = cellWidth(copy.editKey) + 1 + cellWidth(copy.editLabel);
+        const fx = innerL + Math.max(1, Math.floor((innerW - hintW) / 2));
+        drawKeyHint(fx, footY1, copy.editKey, copy.editLabel);
+      }
     }
 
     return panelW;

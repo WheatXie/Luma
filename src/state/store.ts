@@ -22,7 +22,7 @@ import type {
 export const DATA_VERSION = 3;
 export const SLOT_COUNT = 6;
 
-const VALID_SCENES = new Set<SceneId>(["planet", "sakura_lake"]);
+const VALID_SCENES = new Set<SceneId>(["planet", "sakura_lake", "forest_campfire", "silver_tide", "rainy_night"]);
 const VALID_COATS = new Set<CatCoat>(["calico", "void", "ginger", "ghost", "sakura"]);
 const VALID_CHIMES = new Set<ChimeId>(["crystal", "marimba", "chime", "pulse", "mute"]);
 const VALID_MODES = new Set<TimerMode>(["flow", "countdown"]);
