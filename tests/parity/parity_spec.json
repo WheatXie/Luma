@@ -1,0 +1,17 @@
+{
+  "description": "Deterministic scene parity matrix shared by the Bun and Go harnesses. dt is seconds per frame; time accumulates from 0.",
+  "geometries": [
+    { "cols": 120, "rows": 40 },
+    { "cols": 80, "rows": 24 },
+    { "cols": 40, "rows": 12 }
+  ],
+  "frames": [
+    { "dt": 0.03333333333333333, "running": false, "paused": false, "progress": 0, "capture": "idle" },
+    { "dt": 0.03333333333333333, "running": true, "paused": false, "progress": 0.25, "capture": null },
+    { "dt": 0.03333333333333333, "running": true, "paused": false, "progress": 0.55, "capture": "running" },
+    { "dt": 0.03333333333333333, "running": false, "paused": true, "progress": 0.55, "capture": null },
+    { "dt": 0.03333333333333333, "running": true, "paused": false, "progress": 0.42, "capture": "mixed" },
+    { "dt": 0.03333333333333333, "running": false, "paused": false, "progress": 0, "burst": true, "capture": "burst" },
+    { "dt": 0.03333333333333333, "running": true, "paused": false, "progress": 0.42, "capture": "burst_next" }
+  ]
+}

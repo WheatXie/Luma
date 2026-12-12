@@ -17,8 +17,8 @@
     "luma": "./bin/luma.mjs"
   },
   "files": [
-    "bin",
-    "dist",
+    "bin/luma.mjs",
+    "dist/luma-*",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"
@@ -33,27 +33,34 @@
     "pixel-art",
     "catppuccin",
     "kitty",
-    "opentui",
+    "go",
+    "ultraviolet",
     "cli"
   ],
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "start": "bun run src/index.ts",
-    "dev": "bun --watch src/index.ts",
-    "build": "rm -rf dist && bun build src/index.ts --outfile dist/luma.js --target=bun --format=esm --external @opentui/core && chmod +x bin/luma.mjs",
-    "typecheck": "tsc --noEmit",
-    "test": "bun run tests/core.test.ts",
-    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
-  },
-  "dependencies": {
-    "@opentui/core": "^0.9.17",
-    "bun": "^1.4.0"
+    "start": "go run .",
+    "dev": "go run .",
+    "build": "node scripts/build.mjs",
+    "build:all": "node scripts/build.mjs --all",
+    "prepack": "node scripts/build.mjs --all",
+    "test": "go test ./...",
+    "vet": "go vet ./...",
+    "check": "go vet ./... && go test ./...",
+    "prepublishOnly": "pnpm vet && pnpm test",
+    "ts:start": "bun run src/index.ts",
+    "ts:dev": "bun --watch src/index.ts",
+    "ts:typecheck": "tsc --noEmit",
+    "ts:test": "bun run tests/core.test.ts",
+    "ts:readme-assets": "bun run scripts/generate-readme-assets.ts"
   },
   "devDependencies": {
+    "@opentui/core": "^0.9.17",
     "@types/bun": "latest",
     "@types/node": "^26.6.12",
+    "bun": "^1.4.0",
     "typescript": "^7.0.2"
   }
 }

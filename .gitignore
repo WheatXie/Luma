@@ -2,3 +2,10 @@ node_modules/
 .DS_Store
 *.tmp*
 dist/
+luma
+luma.exe
+*.tgz
+coverage.out
+*.test
+__pycache__/
+*.pyc

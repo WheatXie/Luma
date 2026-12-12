@@ -1502,7 +1502,7 @@ function main(): void {
     note: "5 coats x 11 actions x 6f @ 1.8s",
   });
 
-  console.log("Generated 7 SVG assets in /Users/melonte/Desktop/tempo/assets/:");
+  console.log("Generated 7 SVG assets in assets/:");
   for (const r of results) {
     console.log(`  ${r.file.padEnd(34)} ${r.dims.padEnd(10)} ${r.kb.padStart(9)}   (${r.note})`);
   }

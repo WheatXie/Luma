@@ -1,80 +1,85 @@
 #!/usr/bin/env node
-/** Cross-runtime launcher for Luma — invokes Bun (system or bundled dependency) so OpenTUI FFI works everywhere. */
+/** Native Go binary launcher for Luma — preserves executable name, TTY, signals, and exit status. */
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const pkgRoot = path.resolve(__dirname, "..");
-const bundleEntry = path.join(pkgRoot, "dist", "luma.js");
-const srcEntry = path.join(pkgRoot, "src", "index.ts");
-const entry = fs.existsSync(bundleEntry) ? bundleEntry : srcEntry;
 
-function resolvePlatformBun(bunDir) {
-  const platformMap = { darwin: "darwin", linux: "linux", win32: "windows" };
-  const archMap = { arm64: "aarch64", x64: "x64" };
-  const plat = platformMap[process.platform];
-  const arch = archMap[process.arch];
-  if (!plat || !arch) return null;
-  const binName = process.platform === "win32" ? "bun.exe" : "bun";
-  const ovenDir = path.resolve(bunDir, "..", "@oven");
-  const candidates = [
-    path.join(ovenDir, `bun-${plat}-${arch}`, "bin", binName),
-    path.join(ovenDir, `bun-${plat}-${arch}-baseline`, "bin", binName),
-    path.join(ovenDir, `bun-${plat}-${arch}-musl`, "bin", binName),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+const PLATFORM_MAP = {
+  darwin: "darwin",
+  linux: "linux",
+  win32: "windows",
+};
+
+const ARCH_MAP = {
+  arm64: "arm64",
+  x64: "amd64",
+};
+
+function resolveLaunchCommand() {
+  const userArgs = process.argv.slice(2);
+
+  const goos = PLATFORM_MAP[process.platform];
+  const goarch = ARCH_MAP[process.arch];
+  if (!goos || !goarch) {
+    console.error(
+      `Unsupported platform ${process.platform}/${process.arch}. ` +
+        `Luma ships native binaries for darwin/linux/windows on arm64 and x64 (amd64).`,
+    );
+    process.exit(1);
   }
-  return null;
-}
 
-function resolveBunBinary() {
-  // 1. Prefer direct platform binary inside @oven/bun-* (works even when pnpm skips bun's postinstall script!)
-  try {
-    const req = createRequire(import.meta.url);
-    const bunPkgPath = req.resolve("bun/package.json");
-    const bunDir = path.dirname(bunPkgPath);
-    const directBin = resolvePlatformBun(bunDir);
-    if (directBin) return directBin;
+  const ext = goos === "windows" ? ".exe" : "";
+  const targetBin = path.join(pkgRoot, "dist", `luma-${goos}-${goarch}${ext}`);
+  if (fs.existsSync(targetBin)) {
+    return { command: targetBin, args: userArgs, cwd: undefined, directBinary: true };
+  }
 
-    const binName = process.platform === "win32" ? "bun.exe" : "bun";
-    const candidates = [
-      path.join(bunDir, "bin", binName),
-      path.join(bunDir, "bin", "bun.exe"),
-      path.join(bunDir, binName),
-    ];
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) return candidate;
+  const genericBin = path.join(pkgRoot, "dist", `luma${ext}`);
+  if (fs.existsSync(genericBin)) {
+    return { command: genericBin, args: userArgs, cwd: undefined, directBinary: true };
+  }
+
+  // Dev checkout fallback when running from source before `pnpm build`
+  if (fs.existsSync(path.join(pkgRoot, "go.mod"))) {
+    const probe = spawnSync("go", ["version"], { stdio: "ignore" });
+    if (probe.status === 0) {
+      return { command: "go", args: ["run", ".", ...userArgs], cwd: pkgRoot, directBinary: false };
     }
-  } catch {
-    // Fall back to local .bin or system PATH
   }
 
-  // 2. Local package node_modules/.bin/bun
-  const localBin = path.join(pkgRoot, "node_modules", ".bin", process.platform === "win32" ? "bun.exe" : "bun");
-  if (fs.existsSync(localBin)) return localBin;
-
-  // 3. System-installed bun in PATH
-  const probe = spawnSync("bun", ["--version"], { stdio: "ignore" });
-  if (probe.status === 0) return "bun";
-
-  return null;
-}
-
-const bunBin = resolveBunBinary();
-if (!bunBin) {
-  console.error("Luma requires Bun runtime for OpenTUI native FFI. Install Bun via https://bun.sh or reinstall luma-tui.");
+  console.error(
+    `Luma native binary not found for ${goos}/${goarch} (expected ${targetBin}). ` +
+      `Run "pnpm build" from source or reinstall luma-tui.`,
+  );
   process.exit(1);
 }
 
-const child = spawn(bunBin, [entry, ...process.argv.slice(2)], {
+const { command, args, cwd, directBinary } = resolveLaunchCommand();
+
+// Replace the Node process directly on supported Unix Node versions so Node does not stay resident
+if (
+  directBinary &&
+  process.platform !== "win32" &&
+  process.platform !== "os400" &&
+  typeof process.execve === "function"
+) {
+  try {
+    process.execve(command, [command, ...args], process.env);
+  } catch {
+    // Fall back to spawn if execve is unavailable or fails
+  }
+}
+
+const child = spawn(command, args, {
   stdio: "inherit",
   env: process.env,
+  ...(cwd ? { cwd } : {}),
 });
 
 // Let the child TUI handle Ctrl-C cleanly and restore the terminal before exiting
@@ -82,9 +87,20 @@ process.on("SIGINT", () => {});
 process.on("SIGTERM", () => {
   child.kill("SIGTERM");
 });
+if (process.platform !== "win32") {
+  process.on("SIGHUP", () => {
+    child.kill("SIGHUP");
+  });
+}
+
+child.on("error", (err) => {
+  console.error(`Failed to start Luma (${command}): ${err.message}`);
+  process.exit(1);
+});
 
 child.on("exit", (code, signal) => {
   if (signal) {
+    process.removeAllListeners(signal);
     process.kill(process.pid, signal);
     return;
   }

@@ -7,20 +7,19 @@ settings:
 importers:
 
   .:
-    dependencies:
+    devDependencies:
       '@opentui/core':
         specifier: ^0.9.17
         version: 0.9.17(typescript@7.0.2)(web-tree-sitter@0.25.10)
-      bun:
-        specifier: ^1.4.0
-        version: 1.4.5
-    devDependencies:
       '@types/bun':
         specifier: latest
         version: 1.4.5
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      bun:
+        specifier: ^1.4.0
+        version: 1.4.5
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
