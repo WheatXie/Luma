@@ -19,7 +19,7 @@ A beautiful, pixel-art terminal timer with living scenes, cozy companions, and m
 </p>
 
 <p>
-  <a href="https://www.npmjs.com/package/luma-tui"><img src="https://img.shields.io/npm/v/luma-tui?style=flat-square&color=8ad6ff&labelColor=181826" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/luma-tui"><img src="https://img.shields.io/npm/v/luma-tui?style=flat-square&logo=npm&logoColor=8ad6ff&color=8ad6ff&labelColor=181826" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/runtime-Bun%20%2B%20OpenTUI-ff9ec8?style=flat-square&labelColor=181826" alt="OpenTUI" />
   <img src="https://img.shields.io/badge/theme-Catppuccin%20Mocha-d6b6ff?style=flat-square&labelColor=181826" alt="Catppuccin Mocha" />
   <img src="https://img.shields.io/badge/CLI-luma-a6f6c8?style=flat-square&labelColor=181826" alt="CLI luma" />
