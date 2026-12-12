@@ -2,7 +2,16 @@
   "name": "luma-tui",
   "version": "2.0.0",
   "description": "Luma — A little universe for your time. A pixel-art terminal timer with living scenes, cozy companions, and multiple focus sessions.",
+  "author": "WheatXie",
   "license": "MIT",
+  "homepage": "https://github.com/WheatXie/Luma#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WheatXie/Luma.git"
+  },
+  "bugs": {
+    "url": "https://github.com/WheatXie/Luma/issues"
+  },
   "type": "module",
   "bin": {
     "luma": "./bin/luma.mjs"
