@@ -24,7 +24,7 @@ export interface SeamlessClockOptions {
 }
 
 /** 5-row Unicode half-block digits (width 6 per digit, width 2 colon) */
-const FONT_5X6: Record<string, readonly [string, string, string, string, string]> = {
+export const FONT_5X6: Record<string, readonly [string, string, string, string, string]> = {
   "0": [
     "▄████▄",
     "██  ██",
@@ -228,89 +228,59 @@ export function renderSeamlessClock(
   const gap = compact ? 1 : 2;
   const font = compact ? FONT_3X4 : FONT_5X6;
 
-  interface GlyphCell {
-    col: number;
-    row: number;
-    ch: string;
-    charIdx: number;
-    isColon: boolean;
-    localRow: number;
-  }
-
-  const glyphCells: GlyphCell[] = [];
-  const occupied = new Set<number>();
-
-  let cursorX = originX;
-  for (let i = 0; i < timeStr.length; i++) {
-    const symbol = timeStr[i];
-    const glyph = font[symbol] ?? font["0"];
-    const charW = glyph[0].length;
-    const isColon = symbol === ":";
-
-    for (let r = 0; r < clockH; r++) {
-      const rowStr = glyph[r];
-      const py = originY + r;
-      if (py < 0 || py >= buffer.height) continue;
-
-      for (let c = 0; c < charW; c++) {
-        const ch = rowStr[c];
-        if (!ch || ch === " ") continue;
-        const px = cursorX + c;
-        if (px < 0 || px >= buffer.width) continue;
-
-        glyphCells.push({
-          col: px,
-          row: py,
-          ch,
-          charIdx: i,
-          isColon,
-          localRow: r,
-        });
-        occupied.add(py * buffer.width + px);
-      }
-    }
-
-    cursorX += charW + gap;
-  }
-
-  // Pass 1: 1-cell down-right tinted drop shadow on cells not covered by foreground glyphs
-  for (const cell of glyphCells) {
-    const sx = cell.col + 1;
-    const sy = cell.row + 1;
-    if (sx < 0 || sx >= buffer.width || sy < 0 || sy >= buffer.height) continue;
-    if (occupied.has(sy * buffer.width + sx)) continue;
-
-    const bg = surface.getCellBackground(sx, sy);
-    const shadowRgb = lerpRgb(scaleRgb(bg, 0.32), MOCHA_RGB.crust, 0.58);
-    buffer.drawText(cell.ch, sx, sy, toRgba(shadowRgb), toRgba(bg));
-  }
-
-  // Pass 2: luminous Catppuccin gradient face with tick glow flares & smooth breathing colon
   const colonBreath = 0.5 + 0.5 * Math.sin(colonPhase);
-  const pauseDim = isPaused ? 0.82 : 1.0;
+  const colonStrength = isRunning ? 0.42 + 0.58 * colonBreath : 0.55 + 0.20 * colonBreath;
+  const pauseDim = isPaused ? 0.82 : 1;
 
-  for (const cell of glyphCells) {
-    const bg = surface.getCellBackground(cell.col, cell.row);
-    const xRatio = totalW > 1 ? clamp01((cell.col - originX) / (totalW - 1)) : 0.5;
-    const yRatio = clockH > 1 ? cell.localRow / (clockH - 1) : 0;
-    const gradT = clamp01(0.12 + 0.74 * xRatio + 0.14 * yRatio);
-
-    const flare = clamp01(digitFlares?.[cell.charIdx] ?? 0);
-    const baseGradient = lerpRgb(accentA, accentB, gradT);
-
-    // Lift top edge & flared digits smoothly toward crisp starlight white (#f4f7ff)
-    const lift = clamp01(0.28 - yRatio * 0.10 + flare * 0.48);
-    let fg = lerpRgb(baseGradient, MOCHA_RGB.text, lift);
-
-    if (cell.isColon) {
-      const colonStrength = isRunning ? 0.42 + 0.58 * colonBreath : 0.55 + 0.20 * colonBreath;
-      fg = lerpRgb(bg, fg, colonStrength * pauseDim);
-    } else if (pauseDim < 1) {
-      fg = lerpRgb(bg, fg, pauseDim);
+  // The clock uses only opaque, single-cell block glyphs over the cleared scene.
+  buffer.withBuffers(({ width, height, char, fg, bg, attributes }) => {
+    function write(x: number, y: number, glyph: number, ink: RGB, paper: RGB): void {
+      const index = y * width + x;
+      char[index] = glyph;
+      attributes[index] = 0;
+      const offset = index * 4;
+      for (let k = 0; k < 3; k++) {
+        fg[offset + k] = Math.round(Math.min(255, Math.max(0, ink[k])));
+        bg[offset + k] = Math.round(Math.min(255, Math.max(0, paper[k])));
+      }
+      fg[offset + 3] = bg[offset + 3] = 255;
     }
 
-    buffer.drawText(cell.ch, cell.col, cell.row, toRgba(fg), toRgba(bg));
-  }
+    let cursorX = originX;
+    for (let i = 0; i < timeStr.length; i++) {
+      const symbol = timeStr[i];
+      const glyph = font[symbol] ?? font["0"];
+      const charW = glyph[0].length;
+      const flare = clamp01(digitFlares?.[i] ?? 0);
+      const strength = symbol === ":" ? colonStrength * pauseDim : pauseDim;
+      for (let r = 0; r < clockH; r++) {
+        const y = originY + r;
+        if (y < 0 || y >= height) continue;
+        const yRatio = r / (clockH - 1);
+        const lift = clamp01(0.28 - yRatio * 0.10 + flare * 0.48);
+        for (let c = 0; c < charW; c++) {
+          const ch = glyph[r][c];
+          const x = cursorX + c;
+          if (!ch || ch === " " || x < 0 || x >= width) continue;
+          const code = ch.charCodeAt(0);
+
+          // A down-right shadow can only hit a later row or the gap between digits.
+          // Any overlapping face will overwrite it as we traverse the glyph.
+          if (x + 1 < width && y + 1 < height) {
+            const paper = surface.getCellBackground(x + 1, y + 1);
+            write(x + 1, y + 1, code, lerpRgb(scaleRgb(paper, 0.32), MOCHA_RGB.crust, 0.58), paper);
+          }
+
+          const paper = surface.getCellBackground(x, y);
+          const xRatio = (x - originX) / (totalW - 1);
+          const gradT = clamp01(0.12 + 0.74 * xRatio + 0.14 * yRatio);
+          const face = lerpRgb(lerpRgb(accentA, accentB, gradT), MOCHA_RGB.text, lift);
+          write(x, y, code, strength < 1 ? lerpRgb(paper, face, strength) : face, paper);
+        }
+      }
+      cursorX += charW + gap;
+    }
+  });
 }
 
 /** Renders `L U M A` with a smooth pastel color-flow wave */
