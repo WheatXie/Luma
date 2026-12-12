@@ -14,16 +14,34 @@ const bundleEntry = path.join(pkgRoot, "dist", "luma.js");
 const srcEntry = path.join(pkgRoot, "src", "index.ts");
 const entry = fs.existsSync(bundleEntry) ? bundleEntry : srcEntry;
 
-function resolveBunBinary() {
-  // 1. Prefer the package's installed bun dependency (guarantees version match with OpenTUI FFI)
-  const localBin = path.join(pkgRoot, "node_modules", ".bin", process.platform === "win32" ? "bun.exe" : "bun");
-  if (fs.existsSync(localBin)) return localBin;
+function resolvePlatformBun(bunDir) {
+  const platformMap = { darwin: "darwin", linux: "linux", win32: "windows" };
+  const archMap = { arm64: "aarch64", x64: "x64" };
+  const plat = platformMap[process.platform];
+  const arch = archMap[process.arch];
+  if (!plat || !arch) return null;
+  const binName = process.platform === "win32" ? "bun.exe" : "bun";
+  const ovenDir = path.resolve(bunDir, "..", "@oven");
+  const candidates = [
+    path.join(ovenDir, `bun-${plat}-${arch}`, "bin", binName),
+    path.join(ovenDir, `bun-${plat}-${arch}-baseline`, "bin", binName),
+    path.join(ovenDir, `bun-${plat}-${arch}-musl`, "bin", binName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
 
-  // 2. Resolve via Node module resolution (handles hoisted pnpm/npm global node_modules)
+function resolveBunBinary() {
+  // 1. Prefer direct platform binary inside @oven/bun-* (works even when pnpm skips bun's postinstall script!)
   try {
     const req = createRequire(import.meta.url);
     const bunPkgPath = req.resolve("bun/package.json");
     const bunDir = path.dirname(bunPkgPath);
+    const directBin = resolvePlatformBun(bunDir);
+    if (directBin) return directBin;
+
     const binName = process.platform === "win32" ? "bun.exe" : "bun";
     const candidates = [
       path.join(bunDir, "bin", binName),
@@ -34,8 +52,12 @@ function resolveBunBinary() {
       if (fs.existsSync(candidate)) return candidate;
     }
   } catch {
-    // Fall back to system PATH
+    // Fall back to local .bin or system PATH
   }
+
+  // 2. Local package node_modules/.bin/bun
+  const localBin = path.join(pkgRoot, "node_modules", ".bin", process.platform === "win32" ? "bun.exe" : "bun");
+  if (fs.existsSync(localBin)) return localBin;
 
   // 3. System-installed bun in PATH
   const probe = spawnSync("bun", ["--version"], { stdio: "ignore" });
