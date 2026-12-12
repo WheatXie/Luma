@@ -39,7 +39,7 @@ export interface KittyCellMetrics {
 
 export type CellMetrics = KittyCellMetrics;
 
-interface HighResCoat {
+export interface HighResCoat {
   outline: RGB;
   outlinePulse?: RGB;
   fur: RGB;
@@ -65,7 +65,7 @@ const COAT_INDEX: Record<CatCoat, number> = {
   sakura: 5,
 };
 
-const HIGH_RES_COATS: Record<CatCoat, HighResCoat> = {
+export const HIGH_RES_COATS: Record<CatCoat, HighResCoat> = {
   calico: {
     outline: hexToRgb("#181928"),
     fur: hexToRgb("#f8f9ff"),
@@ -154,7 +154,7 @@ const HIGH_RES_COATS: Record<CatCoat, HighResCoat> = {
  *  `T` tabby mark   `K` inner ear pink     `N` cute nose     `I` 1x2 vertical eye
  *  `E` closed eye   `A` open yawn mouth
  */
-type FrameKey =
+export type FrameKey =
   | "sit_idle"
   | "sit_blink"
   | "sit_tail_0"
@@ -241,7 +241,7 @@ const FRAME_ID: Record<FrameKey, number> = {
   look_up_1: 41,
 };
 
-const FRAMES: Record<FrameKey, readonly string[]> = {
+export const FRAMES: Record<FrameKey, readonly string[]> = {
   // ===== SEATED IDLE + 4-FRAME PLUSH J-HOOK TAIL CURL + CALM BLINK =====
   sit_idle: [
     "........................",
@@ -1013,7 +1013,7 @@ const FRAMES: Record<FrameKey, readonly string[]> = {
 };
 
 /** Exact ear-blossom anchor [col, row] inside 24x16 sprite (facing RIGHT) for Sakura coat */
-const EAR_FLOWER_POS: Record<FrameKey, readonly [number, number]> = {
+export const EAR_FLOWER_POS: Record<FrameKey, readonly [number, number]> = {
   sit_idle: [17, 3],
   sit_blink: [17, 3],
   sit_tail_0: [17, 3],

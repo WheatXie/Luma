@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 210" width="960" height="210" role="img" aria-label="Luma — Let time glow.">
+  <defs>
+    <clipPath id="hero-clip">
+      <rect x="0" y="0" width="960" height="210" rx="16" ry="16"/>
+    </clipPath>
+    <linearGradient id="sky-bg" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#0e1020"/>
+      <stop offset="52%" stop-color="#12162b"/>
+      <stop offset="100%" stop-color="#161a32"/>
+    </linearGradient>
+    <radialGradient id="orb-cyan" cx="0.22" cy="0.34" r="0.46">
+      <stop offset="0%" stop-color="#7cf5f0" stop-opacity="0.20"/>
+      <stop offset="50%" stop-color="#62b8ff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0e1020" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb-sakura" cx="0.80" cy="0.68" r="0.48">
+      <stop offset="0%" stop-color="#ff9ec8" stop-opacity="0.20"/>
+      <stop offset="50%" stop-color="#d6b6ff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0e1020" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb-center" cx="0.5" cy="0.52" r="0.38">
+      <stop offset="0%" stop-color="#d6b6ff" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#0e1020" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="planet-horizon" cx="0.5" cy="1.78" r="0.96">
+      <stop offset="72%" stop-color="#1a2c56" stop-opacity="0"/>
+      <stop offset="88%" stop-color="#4fd9e8" stop-opacity="0.16"/>
+      <stop offset="94%" stop-color="#7cf5f0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#141830" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="title-grad" x1="0" y1="0" x2="1" y2="0.15">
+      <stop offset="0%" stop-color="#7cf5f0"/>
+      <stop offset="36%" stop-color="#b4d4ff"/>
+      <stop offset="66%" stop-color="#d6b6ff"/>
+      <stop offset="100%" stop-color="#ff9ec8"/>
+    </linearGradient>
+    <linearGradient id="border-sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7cf5f0" stop-opacity="0.35"/>
+      <stop offset="50%" stop-color="#585b78" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#ff9ec8" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="meteor-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="75%" stop-color="#a8e8ff" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.95"/>
+    </linearGradient>
+    <filter id="title-glow" x="-15%" y="-35%" width="130%" height="170%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <style>
+    .tw0 { animation: twinkle 2.8s ease-in-out infinite; }
+    .tw1 { animation: twinkle 3.6s ease-in-out -1.1s infinite; }
+    .tw2 { animation: twinkle 4.4s ease-in-out -2.3s infinite; }
+    .tw3 { animation: twinkle 3.1s ease-in-out -0.6s infinite; }
+    .spark-float { animation: floatY 3.8s ease-in-out infinite; }
+    .spark-float2 { animation: floatY 4.6s ease-in-out -1.8s infinite; }
+    .meteor { animation: shoot 7.5s ease-out infinite; }
+    @keyframes twinkle {
+      0%, 100% { opacity: 0.32; }
+      50% { opacity: 1; }
+    }
+    @keyframes floatY {
+      0%, 100% { transform: translateY(0px); opacity: 0.72; }
+      50% { transform: translateY(-4px); opacity: 1; }
+    }
+    @keyframes shoot {
+      0%, 72% { transform: translate(-180px, -45px); opacity: 0; }
+      76% { opacity: 0.9; }
+      88% { transform: translate(110px, 28px); opacity: 0; }
+      100% { transform: translate(110px, 28px); opacity: 0; }
+    }
+  </style>
+
+  <g clip-path="url(#hero-clip)">
+    <rect width="960" height="210" fill="url(#sky-bg)"/>
+    <rect width="960" height="210" fill="url(#orb-cyan)"/>
+    <rect width="960" height="210" fill="url(#orb-sakura)"/>
+    <rect width="960" height="210" fill="url(#orb-center)"/>
+    <rect width="960" height="210" fill="url(#planet-horizon)"/>
+
+    <!-- Subtle shooting star -->
+    <g class="meteor">
+      <line x1="650" y1="32" x2="718" y2="50" stroke="url(#meteor-grad)" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="718" cy="50" r="1.8" fill="#ffffff"/>
+    </g>
+
+    <!-- Crisp deterministic pixel stars & 4-point cross glints -->
+    <g shape-rendering="crispEdges">
+      <g class="tw0"><rect x="825" y="115" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.91"/><rect x="410" y="178" width="2.5" height="2.5" fill="#ffe696" fill-opacity="0.68"/><rect x="877" y="125" width="2.5" height="2.5" fill="#d6b6ff" fill-opacity="0.89"/><rect x="115" y="124" width="1.8" height="1.8" fill="#f4f7ff" fill-opacity="0.63"/><rect x="167" y="159" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.68"/><rect x="112" y="127" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.74"/><rect x="772" y="167" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.67"/><rect x="731" y="41" width="2.5" height="2.5" fill="#d6b6ff" fill-opacity="0.78"/><rect x="112" y="158" width="2.5" height="2.5" fill="#f4f7ff" fill-opacity="0.47"/><rect x="806" y="45" width="2.5" height="2.5" fill="#ffe696" fill-opacity="0.76"/><rect x="24" y="160" width="2.5" height="2.5" fill="#d6b6ff" fill-opacity="0.94"/><rect x="918" y="140" width="2.5" height="2.5" fill="#f4f7ff" fill-opacity="0.94"/><rect x="813" y="188" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.53"/><rect x="810" y="114" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.49"/></g>
+      <g class="tw1"><rect x="716" y="26" width="1.8" height="1.8" fill="#7cf5f0" fill-opacity="0.84"/><rect x="693" y="72" width="2.5" height="2.5" fill="#ff9ec8" fill-opacity="0.81"/><rect x="210" y="101" width="1.8" height="1.8" fill="#a8e8ff" fill-opacity="0.95"/><rect x="836" y="27" width="1.8" height="1.8" fill="#7cf5f0" fill-opacity="0.79"/><rect x="619" y="27" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.9"/><rect x="721" y="168" width="2.5" height="2.5" fill="#a8e8ff" fill-opacity="0.83"/><rect x="279" y="23" width="2.5" height="2.5" fill="#7cf5f0" fill-opacity="0.87"/><rect x="858" y="178" width="1.8" height="1.8" fill="#a8e8ff" fill-opacity="0.67"/><rect x="784" y="185" width="1.8" height="1.8" fill="#7cf5f0" fill-opacity="0.75"/><rect x="29" y="109" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.49"/><rect x="158" y="149" width="2.5" height="2.5" fill="#a8e8ff" fill-opacity="0.73"/><rect x="277" y="161" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.93"/></g>
+      <g class="tw2"><rect x="343" y="161" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.5"/><rect x="158" y="168" width="1.8" height="1.8" fill="#f4f7ff" fill-opacity="0.72"/><rect x="153" y="139" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.52"/><rect x="711" y="36" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.73"/><rect x="867" y="87" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.55"/><rect x="759" y="96" width="2.5" height="2.5" fill="#f4f7ff" fill-opacity="0.73"/><rect x="796" y="19" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.59"/><rect x="240" y="99" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.72"/><rect x="725" y="164" width="2.5" height="2.5" fill="#ffe696" fill-opacity="0.5"/><rect x="853" y="72" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.8"/><rect x="898" y="111" width="1.8" height="1.8" fill="#d6b6ff" fill-opacity="0.49"/><rect x="151" y="49" width="1.8" height="1.8" fill="#f4f7ff" fill-opacity="0.95"/><rect x="781" y="181" width="1.8" height="1.8" fill="#ffe696" fill-opacity="0.91"/></g>
+      <g class="tw3"><rect x="656" y="177" width="2.5" height="2.5" fill="#7cf5f0" fill-opacity="0.6"/><rect x="153" y="25" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.91"/><rect x="80" y="163" width="1.8" height="1.8" fill="#a8e8ff" fill-opacity="0.7"/><rect x="66" y="135" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.55"/><rect x="751" y="16" width="1.8" height="1.8" fill="#7cf5f0" fill-opacity="0.69"/><rect x="878" y="27" width="1.8" height="1.8" fill="#ff9ec8" fill-opacity="0.71"/></g>
+      <g class="tw0"><rect x="208" y="176" width="9" height="1" fill="#f4f7ff" fill-opacity="0.72"/><rect x="212" y="172" width="1" height="9" fill="#f4f7ff" fill-opacity="0.72"/><rect x="212" y="176" width="1.5" height="1.5" fill="#ffffff"/></g><g class="tw1"><rect x="783" y="143" width="7" height="1" fill="#ff9ec8" fill-opacity="0.72"/><rect x="786" y="140" width="1" height="7" fill="#ff9ec8" fill-opacity="0.72"/><rect x="786" y="143" width="1.5" height="1.5" fill="#ffffff"/></g><g class="tw0"><rect x="201" y="164" width="9" height="1" fill="#f4f7ff" fill-opacity="0.72"/><rect x="205" y="160" width="1" height="9" fill="#f4f7ff" fill-opacity="0.72"/><rect x="205" y="164" width="1.5" height="1.5" fill="#ffffff"/></g><g class="tw1"><rect x="458" y="29" width="7" height="1" fill="#ff9ec8" fill-opacity="0.72"/><rect x="461" y="26" width="1" height="7" fill="#ff9ec8" fill-opacity="0.72"/><rect x="461" y="29" width="1.5" height="1.5" fill="#ffffff"/></g><g class="tw3"><rect x="727" y="45" width="7" height="1" fill="#ff9ec8" fill-opacity="0.72"/><rect x="730" y="42" width="1" height="7" fill="#ff9ec8" fill-opacity="0.72"/><rect x="730" y="45" width="1.5" height="1.5" fill="#ffffff"/></g>
+    </g>
+
+    <!-- Left corner luminous crescent & pixel spark accents -->
+    <g transform="translate(54, 134)">
+      <g class="spark-float">
+        <path d="M18 4 A14 14 0 1 0 31 24 A11 11 0 1 1 18 4 Z" fill="#a8e8ff" fill-opacity="0.34"/>
+        <g shape-rendering="crispEdges">
+          <rect x="36" y="4" width="2.5" height="2.5" fill="#7cf5f0"/>
+          <rect x="44" y="18" width="2" height="2" fill="#d6b6ff" fill-opacity="0.85"/>
+          <rect x="-4" y="28" width="2" height="2" fill="#ff9ec8" fill-opacity="0.8"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- Right corner miniature pixel-cat silhouette + floating sparks -->
+    <g transform="translate(848, 146)">
+      <ellipse cx="30" cy="40" rx="22" ry="3.2" fill="#060812" fill-opacity="0.55"/>
+      <g transform="scale(2.5)" shape-rendering="crispEdges">
+        <path fill="#20274a" d="M6 2h1v1h-1zM11 2h1v1h-1zM5 3h1v1h-1zM7 3h1v1h-1zM8 3h1v1h-1zM9 3h1v1h-1zM10 3h1v1h-1zM12 3h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM8 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM11 4h1v1h-1zM12 4h1v1h-1zM5 5h1v1h-1zM7 5h1v1h-1zM8 5h1v1h-1zM10 5h1v1h-1zM11 5h1v1h-1zM12 5h1v1h-1zM5 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM11 6h1v1h-1zM12 6h1v1h-1zM5 7h1v1h-1zM6 7h1v1h-1zM8 7h1v1h-1zM9 7h1v1h-1zM10 7h1v1h-1zM11 7h1v1h-1zM12 7h1v1h-1zM13 7h1v1h-1zM5 8h1v1h-1zM6 8h1v1h-1zM7 8h1v1h-1zM8 8h1v1h-1zM9 8h1v1h-1zM10 8h1v1h-1zM11 8h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1zM14 8h1v1h-1zM5 9h1v1h-1zM6 9h1v1h-1zM7 9h1v1h-1zM8 9h1v1h-1zM9 9h1v1h-1zM10 9h1v1h-1zM11 9h1v1h-1zM12 9h1v1h-1zM13 9h1v1h-1zM14 9h1v1h-1zM15 9h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM8 10h1v1h-1zM9 10h1v1h-1zM10 10h1v1h-1zM11 10h1v1h-1zM12 10h1v1h-1zM13 10h1v1h-1zM14 10h1v1h-1zM15 10h1v1h-1zM18 10h1v1h-1zM19 10h1v1h-1zM5 11h1v1h-1zM6 11h1v1h-1zM7 11h1v1h-1zM8 11h1v1h-1zM9 11h1v1h-1zM10 11h1v1h-1zM11 11h1v1h-1zM12 11h1v1h-1zM13 11h1v1h-1zM14 11h1v1h-1zM15 11h1v1h-1zM17 11h1v1h-1zM18 11h1v1h-1zM19 11h1v1h-1zM20 11h1v1h-1zM5 12h1v1h-1zM6 12h1v1h-1zM7 12h1v1h-1zM8 12h1v1h-1zM9 12h1v1h-1zM10 12h1v1h-1zM11 12h1v1h-1zM12 12h1v1h-1zM13 12h1v1h-1zM14 12h1v1h-1zM15 12h1v1h-1zM16 12h1v1h-1zM17 12h1v1h-1zM18 12h1v1h-1zM19 12h1v1h-1zM5 13h1v1h-1zM6 13h1v1h-1zM7 13h1v1h-1zM8 13h1v1h-1zM9 13h1v1h-1zM10 13h1v1h-1zM11 13h1v1h-1zM12 13h1v1h-1zM13 13h1v1h-1zM14 13h1v1h-1zM15 13h1v1h-1zM16 13h1v1h-1zM17 13h1v1h-1zM18 13h1v1h-1zM5 14h1v1h-1zM6 14h1v1h-1zM7 14h1v1h-1zM8 14h1v1h-1zM9 14h1v1h-1zM10 14h1v1h-1zM11 14h1v1h-1zM12 14h1v1h-1zM13 14h1v1h-1zM14 14h1v1h-1zM15 14h1v1h-1zM16 14h1v1h-1zM17 14h1v1h-1zM6 15h1v1h-1zM7 15h1v1h-1zM8 15h1v1h-1zM9 15h1v1h-1zM10 15h1v1h-1zM11 15h1v1h-1zM12 15h1v1h-1zM13 15h1v1h-1zM14 15h1v1h-1zM15 15h1v1h-1z"/>
+        <path fill="#ff9ec8" fill-opacity="0.55" d="M6 3h1v1h-1zM11 3h1v1h-1zM7 7h1v1h-1z"/>
+        <path fill="#7cf5f0" d="M6 5h1v1h-1zM9 5h1v1h-1zM6 6h1v1h-1zM9 6h1v1h-1z"/>
+      </g>
+      <g class="spark-float2" shape-rendering="crispEdges">
+        <rect x="-10" y="6" width="3" height="3" fill="#7cf5f0" fill-opacity="0.85"/>
+        <rect x="-18" y="18" width="2" height="2" fill="#d6b6ff" fill-opacity="0.8"/>
+        <rect x="52" y="-6" width="2.5" height="2.5" fill="#ff9ec8" fill-opacity="0.85"/>
+        <rect x="45" y="4" width="2" height="2" fill="#ffe696" fill-opacity="0.75"/>
+      </g>
+    </g>
+
+    <!-- Center display typography -->
+    <text x="480" y="102" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="44" font-weight="700" letter-spacing="10" fill="url(#title-grad)" filter="url(#title-glow)">✦&#160;&#160;L U M A&#160;&#160;✦</text>
+    <text x="480" y="136" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="16" font-weight="400" letter-spacing="3.5" fill="#c2cce8" opacity="0.94">Let time glow.</text>
+
+    <!-- Subtle luminous pastel wave dots -->
+    <circle cx="432" cy="164" r="1.7" fill="#7cf5f0" class="tw0"/><circle cx="448" cy="164" r="1.7" fill="#8ad6ff" class="tw1"/><circle cx="464" cy="164" r="2.2" fill="#b2c8ff" class="tw2"/><circle cx="480" cy="164" r="2.6" fill="#d6b6ff" class="tw3"/><circle cx="496" cy="164" r="2.2" fill="#eeaad9" class="tw0"/><circle cx="512" cy="164" r="1.7" fill="#ff9ec8" class="tw1"/><circle cx="528" cy="164" r="1.7" fill="#ffe696" class="tw2"/>
+  </g>
+
+  <!-- Crisp hairline outer border -->
+  <rect x="0.75" y="0.75" width="958.5" height="208.5" rx="15.5" ry="15.5" fill="none" stroke="url(#border-sheen)" stroke-width="1.2"/>
+</svg>

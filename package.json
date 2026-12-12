@@ -1,22 +1,50 @@
 {
-  "name": "luma",
+  "name": "luma-tui",
   "version": "2.0.0",
-  "description": "Luma — Luminous pixel-art & particle focus clock in the terminal",
+  "description": "Luma — A little universe for your time. A pixel-art terminal timer with living scenes, cozy companions, and multiple focus sessions.",
+  "license": "MIT",
   "type": "module",
-  "main": "src/index.ts",
+  "bin": {
+    "luma": "./bin/luma.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "luma",
+    "timer",
+    "pomodoro",
+    "focus",
+    "tui",
+    "terminal",
+    "pixel-art",
+    "catppuccin",
+    "kitty",
+    "opentui",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun --watch src/index.ts",
+    "build": "rm -rf dist && bun build src/index.ts --outfile dist/luma.js --target=bun --format=esm --external @opentui/core && chmod +x bin/luma.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "bun run tests/core.test.ts"
+    "test": "bun run tests/core.test.ts",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@opentui/core": "^0.9.17"
+    "@opentui/core": "^0.9.17",
+    "bun": "^1.4.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
     "@types/node": "^26.6.12",
-    "bun": "latest",
     "typescript": "^7.0.2"
   }
 }

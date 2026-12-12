@@ -1,56 +1,183 @@
-# Luma
+<div align="center">
 
-TypeScript + OpenTUI + pnpm 打造的终端专注时钟与像素艺术伴侣（Catppuccin Mocha 配色，适配 Maple Mono NF CN）。
+<a name="readme-top"></a>
 
-## 启动与校验
+<img width="920" src="./assets/hero-banner.svg" alt="Luma — Let time glow." />
+
+<h1>✦ L U M A ✦</h1>
+
+<p><strong>Luma — A little universe for your time.</strong><br/>
+A beautiful, pixel-art terminal timer with living scenes, cozy companions, and multiple focus sessions.</p>
+
+<p>
+  <strong>English</strong> ·
+  <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="#-living-scenes">Living Scenes</a> ·
+  <a href="#-cozy-companions">Cat Companions</a> ·
+  <a href="#-quick-start">Quick Start</a> ·
+  <a href="#-keyboard-shortcuts">Shortcuts</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/version-2.0.0-8ad6ff?style=flat-square&labelColor=181826" alt="Version" />
+  <img src="https://img.shields.io/badge/runtime-Bun%20%2B%20OpenTUI-ff9ec8?style=flat-square&labelColor=181826" alt="OpenTUI" />
+  <img src="https://img.shields.io/badge/theme-Catppuccin%20Mocha-d6b6ff?style=flat-square&labelColor=181826" alt="Catppuccin Mocha" />
+  <img src="https://img.shields.io/badge/CLI-luma-a6f6c8?style=flat-square&labelColor=181826" alt="CLI luma" />
+  <img src="https://img.shields.io/badge/license-MIT-ffe696?style=flat-square&labelColor=181826" alt="MIT License" />
+</p>
+
+</div>
+
+---
+
+## ✨ Why Luma?
+
+Working in the terminal makes it easy to lose track of how long you've been deep in flow — or to drift without noticing. **Luma** turns your terminal into a calm, living pixel-art focus sanctuary:
+
+- **🌌 5 Living Pixel-Art Scenes** — Pure half-block (`▀`) art with Bayer 4×4 dithering, particle physics, and scene-harmonized running/paused clock palettes.
+- **🐱 5 Pixel Cat Companions & 11 Actions** — Hardware-composited true-RGBA Kitty overlays (zero background seams) with diagonal catwalks, full gallops, curled donut naps, and interactive bug-pounce mini-scenes.
+- **⏱️ 6-Slot Collapsible Timer Drawer** — Run multiple **Focus** (countdown) and **Flow** (count-up) sessions side by side, with quick `1–6` switching, resume (`R`), and a frosted-glass pull-tab (`Tab`) that glows mint when a background timer finishes.
+- **🔔 4 Built-in Synthesized Chimes** — Pure TypeScript PCM WAV chimes (*Crystal*, *Marimba*, *Wind Chime*, *Pulse*, or *Mute*) with instant preview (`A`).
+- **📊 Daily & Weekly Insights + Crash-Safe Persistence** — Auto-saves atomically every 10 seconds to `~/.luma/data.json`, with streak tracking, 7-day bar charts, and category breakdowns (`S`).
+- **🌐 Bilingual UI (`L`)** — Instant toggle between **English** and **简体中文**, persisted automatically.
+
+---
+
+## 🌌 Living Scenes
+
+Press **`B`** anytime to drift between five handcrafted worlds. Each scene comes with its own **running / paused** clock palette and interactive **`Space`** particle burst.
+
+### 1. Blue Planet (`星海蓝球`)
+*A slowly rotating 3D crystal-blue pixel planet in deep space, ringed by Bayer-dithered starlight, four-point cross glints, and pixel-aligned shooting stars.*
+
+<div align="center">
+  <img width="864" src="./assets/scene-planet.svg" alt="Blue Planet — 3s animated preview" />
+</div>
+
+### 2. Sakura Lake (`樱月星湖`)
+*A pearl moon over twilight hills, a right-bank cherry blossom canopy swaying in the breeze, drifting petals, and glowing fireflies over a shimmering lake.*
+
+<div align="center">
+  <img width="864" src="./assets/scene-sakura-lake.svg" alt="Sakura Lake — 3s animated preview" />
+</div>
+
+### 3. Pine Campfire (`松林篝火`)
+*Layered alpine pines framing a quiet starry clearing, a stone-ringed pixel campfire with four-tier dancing flames, flickering warm hearthlight, rising embers, smoke wisps, and forest fireflies.*
+
+<div align="center">
+  <img width="864" src="./assets/scene-forest-campfire.svg" alt="Pine Campfire — 3s animated preview" />
+</div>
+
+### 4. Silver Tide (`银月荧湖`)
+*A melancholic midnight sky with a cloud-veiled silver-white moon, a tall shimmering silver moonlight pillar, and rolling electric neon-blue bioluminescent waves washing over a dark shore.*
+
+<div align="center">
+  <img width="864" src="./assets/scene-silver-tide.svg" alt="Silver Tide — 3s animated preview" />
+</div>
+
+### 5. Rainy Night (`雨夜微光`)
+*An overcast late-night skyline with warm amber study windows and glowing streetlamps, multi-layer slanted pixel rain, wet pavement reflections, and delicate expanding puddle ripples.*
+
+<div align="center">
+  <img width="864" src="./assets/scene-rainy-night.svg" alt="Rainy Night — 3s animated preview" />
+</div>
+
+---
+
+## 🐱 Cozy Companions
+
+Press **`K`** to cycle through **5 distinct pixel-art cats** — three classic coats (**Calico**, **Void**, **Ginger**) and two luminous special editions (**Ghost** with a pulsing neon-mint outline and floating wisps, and **Sakura** with an ear blossom and drifting petals).
+
+Every cat reacts naturally to your session state: strolling, galloping, grooming, stretching, yawning, curling into a breathing donut nap when idle, hopping with hearts on completion, and stalking fluttering bugs across the bottom edge.
+
+<div align="center">
+  <img width="100%" src="./assets/cats-showcase.svg" alt="All 5 Luma Cats × 11 Animated Actions" />
+</div>
+
+> **Tip:** In **Kitty** (and Kitty Graphics Protocol terminals), Luma renders companions and the collapsed frosted-glass pull-tab as hardware-composited `z=1` 32-bit RGBA overlays with zero background seams, and gracefully falls back to half-block sprites in other truecolor terminals.
+
+---
+
+## 🚀 Quick Start
+
+### Option 1: Install Globally via pnpm / npm (after publishing)
 
 ```bash
-pnpm start       # 启动 Luma
-pnpm typecheck   # TypeScript 类型检查
-pnpm test        # 运行核心引擎、音效与像素渲染自检
+# Install globally with pnpm
+pnpm add -g luma-tui
+
+# Or with npm
+npm install -g luma-tui
+
+# Launch anywhere in your terminal
+luma
 ```
 
-## 核心特性
+### Option 2: Install Locally from Source
 
-- **双专注模式（`M`）**：
-  - `专注模式`（自定义分钟数倒计时，到点弹出提示并播放合成铃音）
-  - `心流模式`（正向累计专注时长，记录无打断心流）
-- **5 套纯半块高清像素艺术场景（`B` 切换）**：
-  - `星海蓝球`：3D 旋转晶体蓝球、Bayer 像素抖动质感、星十字芒与对齐像素流星
-  - `樱月星湖`：月夜暮空、珍珠明月、右岸像素樱花树、飘落花瓣与湖面波光萤火
-  - `松林篝火`：深林静夜、多层松树剪影、跃动像素篝火、跳动暖光、火星烟缕与林间萤火虫
-  - `银月荧湖`：忧郁夜幕、云掩银白明月、宽阔夜湖银月波柱、翻涌荧光蓝发光海浪与银色微尘
-  - `雨夜微光`：阴雨夜空、远景屋檐暖光窗灯与路灯、视差斜雨与雨滴涟漪倒影
-- **每场景专属「开始 / 停止」双态计时色调**：
-  - 主时钟随启停调整配色，按 `Space` 开始、继续或暂停时触发当前场景的粒子爆发特效
-- **高清 Kitty RGBA 像素小猫与飞虫扑抓（`K` 切换 5 种毛色）**：
-  - 在 Kitty 下通过 Kitty Graphics Protocol（根据图像变化按需更新 RGBA 纹理）绘制修长体型、无高光竖长方形眼睛的像素小猫（非 Kitty 终端自动回退半块渲染）
-  - 3 只经典猫：`三花` · `黑猫` · `橘猫`；2 只特效猫：`幽灵`（荧光青绿描边 + 半透明暗青躯体 + 飘动鬼火）· `樱花`（耳畔樱花 + 飘落樱瓣）
-  - 丰富生态动作：全底栏自由漫步、奔跑、自然坐姿舔爪、伸懒腰、打哈欠、慢呼吸蜷睡（`z Z`）、欢跳（`♥`），以及偶发**小虫子飞过 -> 伏低潜行 -> 飞扑 -> 仰望**趣味互动
-- **紧致圆角左抽屉 & 逐行聚焦表单（`Tab` / `1-6` / `N`）**：
-  - 收起态为紧凑高不透明抗锯齿磨砂玻璃耳标 `›`（仅显示 6 个框位圆点，后台完成亮起薄荷绿呼吸光晕）
-  - 展开态紧致包裹 6 框位，运行中右侧展示 Braille 像素循环动画，12 款统一线性轮廓分类图标
-  - 新建/编辑框位（`N`/`Enter`）与模式设置（`M`）支持逐行聚焦操作：`↑↓ / Tab` 切换行、`←→` 仅操作当前聚焦行
-- **高性能低延迟架构**：
-  - 界面最高 60 FPS，复用约 20 Hz 的场景画面。弹窗优先处理按键，弹窗背后的界面约每秒更新 8 次。半块画面批量写入帧缓冲区。
-  - 计时数据保存在 `~/.luma/data.json`。首次启动时，如果还没有 Luma 数据，会读取原来的 `~/.tempo/data.json`，并在保存时写入新路径。
-- **4 套纯 TS 合成提示音 + 静音（`A` 切换并试听）** & **日/周复盘（`S`）**
+```bash
+git clone <your-repo-url> luma
+cd luma
+pnpm install
+pnpm build
 
-## 快捷键
+# Link the `luma` command into your PATH
+pnpm link --global   # or: ln -sf "$(pwd)/bin/luma.mjs" ~/.local/bin/luma
 
-| 按键 | 功能 |
+# Run from any directory
+luma
+```
+
+> **Recommended Terminal Setup:** [Kitty](https://sw.kovidgoyal.net/kitty/) (or any truecolor terminal) with a Nerd Font such as **Maple Mono NF CN** for crisp outline icons and high-resolution RGBA cats.
+
+---
+
+## 🧭 Core Features
+
+| Feature | Description |
 | --- | --- |
-| `Space` | 开始 / 暂停当前框位 |
-| `R` | 一键续接上次未完 / 中断任务 |
-| `Tab` | 展开 / 收起左侧 6 框位抽屉 |
-| `1` - `6` | 选中或创建对应框位 |
-| `↑` / `↓` | 上下切换框位 |
-| `N` / `Enter` | 新建 / 编辑当前框位（逐行聚焦编辑） |
-| `M` | 切换专注模式 / 心流模式与时长 |
-| `B` | 切换像素场景 |
-| `K` | 切换小猫毛色 |
-| `A` | 音效设置与试听 |
-| `L` | 中文 / English，自动保存语言选择 |
-| `C` / `X` / `D` | 手动记入完成 / 重置 / 删除框位（仅抽屉展开时） |
-| `S` | 日 / 周数据复盘 |
-| `?` / `Q` | 快捷键帮助 / 保存退出 |
+| **Dual Modes (`M`)** | **Focus Mode** (custom countdown with completion chime & badge) and **Flow Mode** (count-up stopwatch with no time limit; duration picker automatically hides in Flow mode). |
+| **6-Slot Drawer (`Tab`)** | Collapsed into a translucent frosted-glass pull-tab (`›`) showing 6 status pearls and a breathing mint orb when a background timer finishes; expands into a crisp rounded panel with 12 outline category icons. |
+| **Row-Focused Forms (`N` / `Enter`)** | Clean step-by-step slot editor (`↑↓ / Tab` moves rows, `←→` adjusts only the active row) so editing names, modes, durations, and icons never collides. |
+| **Safe Destructive Actions** | `C` (complete), `X` (reset), and `D` (delete) are active **only when the drawer is open**, preventing accidental resets mid-focus. |
+| **Synthesized Sound (`A`)** | 4 zero-dependency procedural WAV chimes (`Crystal`, `Marimba`, `Wind Chime`, `Pulse`) plus `Mute`, previewed live as you browse. |
+| **Stats & Auto-Save (`S`)** | 10-second atomic checkpointing to `~/.luma/data.json`, crash-interruption recovery (`R`), daily goal progress, streaks, and 7-day focus charts. |
+
+---
+
+## ⌨️ Keyboard Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Space` | Start / Pause current timer (triggers scene particle burst) |
+| `R` | Resume last unfinished or interrupted timer |
+| `Tab` | Expand / Collapse the 6-slot left drawer |
+| `1` – `6` | Select or create timer slot 1–6 |
+| `↑` / `↓` | Move between timer slots |
+| `N` / `Enter` | Create / Edit selected timer slot |
+| `M` | Switch Focus / Flow mode & countdown duration |
+| `B` | Switch between the 5 living pixel scenes |
+| `K` | Cycle through the 5 cat coats |
+| `A` | Preview & select completion chime |
+| `L` | Switch interface language (`English` / `简体中文`) |
+| `C` / `X` / `D` | Complete / Reset / Delete timer *(when drawer is open)* |
+| `S` | Open daily & weekly stats overlay |
+| `?` / `Q` | Toggle shortcuts help / Save & quit |
+
+---
+
+## 🛠️ Development
+
+```bash
+pnpm start       # Run directly from TypeScript source via Bun
+pnpm dev         # Watch mode
+pnpm build       # Bundle CLI into dist/luma.js
+pnpm typecheck   # TypeScript strict check
+pnpm test        # Run engine, audio, scene, pet & overlay tests
+```
+
+---
+
+## 📄 License
+
+[MIT](./LICENSE) © 2026 Luma Contributors

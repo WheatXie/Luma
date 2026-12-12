@@ -75,7 +75,36 @@ function slotProgress(slot: TimerSlot | null): number {
   return Math.min(1, Math.max(0, slot.elapsedSeconds / target));
 }
 
+import pkg from "../package.json" with { type: "json" };
+
 async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args.includes("-v") || args.includes("--version")) {
+    console.log(`luma ${pkg.version}`);
+    return;
+  }
+  if (args.includes("-h") || args.includes("--help")) {
+    console.log(
+      [
+        "✦  L U M A  ✦  —  Let time glow.",
+        "A pixel-art terminal timer with living scenes, cozy companions, and multiple focus sessions.",
+        "",
+        "Usage:",
+        "  luma                 Launch the interactive terminal timer",
+        "  luma -v, --version   Show version number",
+        "  luma -h, --help      Show this help message",
+        "",
+        "Shortcuts inside Luma:",
+        "  Space   Start / Pause        Tab   Open / Close 6-slot drawer",
+        "  1-6     Switch timer slot    M     Focus / Flow mode & duration",
+        "  B       Switch pixel scene   K     Switch cat coat",
+        "  A       Sound chime          L     English / 简体中文",
+        "  S       Daily & weekly stats ?     All shortcuts   Q  Quit",
+      ].join("\n"),
+    );
+    return;
+  }
+
   const term = process.env.TERM ?? "";
   if (process.env.KITTY_WINDOW_ID || term.includes("kitty") || term.includes("256color")) {
     process.env.COLORTERM ||= "truecolor";
